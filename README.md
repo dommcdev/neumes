@@ -4,6 +4,17 @@ Neumes adds guitar chords to Gregorian chant scores. Use the browser editor or
 the command-line interface (CLI) to edit `.gabc` files. The desktop app and the
 CLI also edit LilyPond (`.ly`) scores.
 
+## Install the desktop app
+
+On Linux (x86_64), install or update the latest release into `~/.local`, with a
+menu entry, an icon and file associations for `.gabc` and `.ly`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dommcdev/neumes/main/install.sh | bash
+```
+
+To remove it, run `curl -fsSL https://raw.githubusercontent.com/dommcdev/neumes/main/install.sh | bash -s -- --uninstall`.
+
 ## Install and use the CLI
 
 In the project directory, install the dependencies:
@@ -69,7 +80,9 @@ apply to GABC only, and a note used twice (through a variable or
 `bun run release 0.2.0` bumps the version, commits, tags, pushes and publishes
 a GitHub release (it needs a clean `main` and the `gh` CLI). Publishing starts
 the Release workflow, which builds the Linux desktop app and attaches
-`neumes-v0.2.0-linux-x86_64.tar.gz` to the release.
+`neumes-linux-x86_64.tar.gz` to the release. The archive holds `bin/` and
+`share/` (the `.desktop` file and MIME type from `desktop/linux/`, and
+`public/favicon.svg` as the icon), which `install.sh` copies into `~/.local`.
 
 ## Develop locally
 

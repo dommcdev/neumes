@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Neumes
+GenericName=Chant Score Editor
+Comment=Add guitar chords to Gregorian chant scores
+Exec=neumes %f
+Icon=net.dommcdev.neumes
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=text/x-gabc;text/x-lilypond;
+Keywords=chant;gregorian;gabc;lilypond;chords;
+StartupWMClass=net.dommcdev.neumes

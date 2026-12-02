@@ -46,12 +46,17 @@ jobs:
 
       - name: Package
         run: |
-          name="neumes-${TAG}-linux-x86_64"
-          mkdir "$name"
-          cp desktop/target/release/neumes LICENSE "$name/"
-          cp desktop/assets/Inter-LICENSE.txt "$name/"
-          tar czf "$name.tar.gz" "$name"
-          echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
+          # A ~/.local-style tree that install.sh copies into place. The name
+          # has no version so releases/latest/download/ always finds it.
+          id=net.dommcdev.neumes
+          root=neumes
+          install -Dm755 desktop/target/release/neumes "$root/bin/neumes"
+          install -Dm644 desktop/linux/$id.desktop "$root/share/applications/$id.desktop"
+          install -Dm644 public/favicon.svg "$root/share/icons/hicolor/scalable/apps/$id.svg"
+          install -Dm644 desktop/linux/$id.xml "$root/share/mime/packages/$id.xml"
+          cp LICENSE desktop/assets/Inter-LICENSE.txt "$root/"
+          tar czf neumes-linux-x86_64.tar.gz "$root"
+          echo "ARCHIVE=neumes-linux-x86_64.tar.gz" >> "$GITHUB_ENV"
 
       - name: Upload to the release
         env:

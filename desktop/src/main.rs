@@ -647,6 +647,8 @@ fn main() {
         on_key: Some(on_key),
         ..AppSpec::new("Neumes", (1100.0, 860.0), init, view::view)
     };
+    // Matches desktop/linux/net.dommcdev.neumes.desktop, so the window gets its icon.
+    rune::set_app_id("net.dommcdev.neumes");
     let path = std::env::args_os().skip(1).map(PathBuf::from).find(|p| is_score(p));
     let app = rune::App::new(spec).on_close(|s: &mut State, _| s.write_draft());
     let _ = APP.set(app.handle());

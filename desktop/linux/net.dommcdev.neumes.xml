@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GABC has no shared-mime-info type; text/x-lilypond ships with shared-mime-info. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-gabc">
+    <comment>Gregorio chant score</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.gabc"/>
+  </mime-type>
+</mime-info>
