@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "neumes-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "krilla",
  "krilla-svg",
