@@ -132,9 +132,17 @@ fn read_all(paths: Vec<PathBuf>) -> Result<Vec<String>, String> {
 }
 
 /// Engraves `music` for the editor; `include` is the score's folder, for its `\include`s.
-pub fn engrave(music: &str, include: Option<&Path>) -> Result<Engraved, String> {
+/// `settings` (`VOICE_SETTINGS` in `src/core/lilypond.ts`) names each notehead's voice.
+pub fn engrave(music: &str, include: Option<&Path>, settings: &str) -> Result<Engraved, String> {
     let scratch = Scratch::new(music)?;
-    let geometry = scratch.start(GEOMETRY_ARGS, "geometry", include)?;
+    let mut args: Vec<String> = GEOMETRY_ARGS.iter().map(|a| a.to_string()).collect();
+    if !settings.is_empty() {
+        let path = scratch.dir.join("neumes-settings.ly");
+        std::fs::write(&path, settings).map_err(|e| e.to_string())?;
+        args.push(format!("-dinclude-settings={}", path.to_string_lossy()));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let geometry = scratch.start(&args, "geometry", include)?;
     let display = scratch.start(DISPLAY_ARGS, "display", include);
     let results = (finish(geometry), display.and_then(finish));
     results.0?;
@@ -172,12 +180,12 @@ pub(crate) mod tests {
             eprintln!("skipped: LilyPond is not installed");
             return;
         }
-        let engraved = engrave("{ c'4 d' e' f' }", None).unwrap();
+        let engraved = engrave("{ c'4 d' e' f' }", None, "").unwrap();
         assert_eq!(engraved.geometry.len(), 1);
         assert_eq!(engraved.display.len(), 1);
         assert!(engraved.geometry[0].contains(&format!("textedit://{}", engraved.file)));
         assert!(pdf("{ c'4^\"Am\" }", None).unwrap().starts_with(b"%PDF"));
-        let error = engrave("{ c'4 ", None).err().unwrap();
+        let error = engrave("{ c'4 ", None, "").err().unwrap();
         assert!(error.contains("LilyPond failed"), "{error}");
     }
 }

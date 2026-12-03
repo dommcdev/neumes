@@ -4,6 +4,7 @@
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { VOICE_SETTINGS } from './core/lilypond.ts';
 
 const LILYPOND = process.env.LILYPOND || 'lilypond';
 /** Point-and-click links for noteheads and syllables, for `readGeometry`. */
@@ -39,8 +40,10 @@ async function scratch<T>(source: string, work: (dir: string, file: string) => P
 export async function engrave(music: string, includeDir?: string, display = false): Promise<{ geometry: string[]; display: string[]; file: string }> {
   const include = includeDir ? ['-I', includeDir] : [];
   return scratch(music, async (dir, file) => {
+    const settings = join(dir, 'neumes-settings.ly');
+    await writeFile(settings, VOICE_SETTINGS);
     await Promise.all([
-      run([...GEOMETRY_ARGS, ...include, '-o', 'geometry', file], dir),
+      run([...GEOMETRY_ARGS, `-dinclude-settings=${settings}`, ...include, '-o', 'geometry', file], dir),
       display ? run([...DISPLAY_ARGS, ...include, '-o', 'display', file], dir) : undefined,
     ]);
     return { geometry: await pages(dir, 'geometry'), display: display ? await pages(dir, 'display') : [], file };

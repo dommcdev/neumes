@@ -1,13 +1,15 @@
 //! The window: the same workspace, menu and dialogs as the web app (`src/main.ts`,
 //! `src/styles.css`), drawn by Rune. Staves are images of the engine's SVG.
 
-use rune::{col, el, icon, row, spacer, text, Cursor, Cx, Drag, El, Phase, TextStyle, Tx};
+use rune::{col, el, icon, row, spacer, text, text_input, Cursor, Cx, Drag, El, Family, Phase, TextStyle, Tx};
 
 use crate::engine::BLEED;
 use crate::palette::{self, Palette};
 use crate::{Dialog, State, Style, Theme};
 
 const SCORE_WIDTH: f32 = 522.0;
+/// TeX points, as the chant sheet's notes are set (`ENGRAVING` in `src/core/engraving.ts`).
+const TEX_PT: f32 = 72.0 / 72.27;
 const LOGO_RATIO: f32 = 621.0 / 2419.0;
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -218,7 +220,18 @@ fn workspace(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
         for page in staves {
             pages = pages.child(page);
         }
-        pages
+        // LilyPond prints the notes after the score; edits never engrave again,
+        // so they are written on a card below the pages.
+        pages.child(
+            el().key("notes-card")
+                .w(width * z)
+                .fill(p.surface)
+                .border(1.0, p.paper_border)
+                .shadow(2.0, 14.0, p.shadow)
+                .px(44.0 * z)
+                .py(28.8 * z)
+                .child(notes_field(s, p, z, width - 88.0)),
+        )
     } else {
         let mut paper = col()
             .key("paper")
@@ -238,7 +251,7 @@ fn workspace(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
         for staff in staves {
             paper = paper.child(staff);
         }
-        paper
+        paper.child(notes_field(s, p, z, SCORE_WIDTH).mt(20.0 * TEX_PT * z))
     };
     let narrow = s.window_width < 650.0;
     el().key("workspace")
@@ -257,6 +270,28 @@ fn workspace(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
                 .px(if narrow { 12.0 } else { 40.0 })
                 .child(content),
         )
+}
+
+/// The notes printed after the score, set as the chant sheet sets them.
+fn notes_field(s: &State, p: &Palette, z: f32, width: f32) -> El {
+    let font = TextStyle::new(13.0 * TEX_PT * z, 400.0)
+        .family(Family::Named("TeX Gyre Pagella"))
+        .lh(16.0 * TEX_PT * z);
+    text_input(&s.notes, font)
+        .key("notes")
+        .w(width * z)
+        .min_h(16.0 * TEX_PT * z)
+        .color(p.text)
+        .placeholder("Add notes to print after the score", p.subtle)
+        .caret(p.accent, p.selected)
+        .label("Notes")
+        .on_edit(|s: &mut State| &mut s.notes)
+        .on_input_change(|s: &mut State, tx: &mut Tx| s.notes_changed(tx))
+        // Return starts a new line, as in any notes.
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            s.notes.insert("\n");
+            s.notes_changed(tx);
+        })
 }
 
 /// A box at staff points (x, y, w, h), drawn at zoom `z`.

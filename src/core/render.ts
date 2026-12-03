@@ -246,11 +246,29 @@ export function staffPad(placed: PlacedChord[], staff: number): number {
   return Math.max(0, 8 - Math.min(8, ...placed.filter(p => p.staff === staff).map(p => p.top)));
 }
 
-interface ScoreParts { width: number; height: number; body: string; blocks: { top: number; bottom: number }[] }
-/** The printed sheet: headings, then each staff with its chords. `blocks` are
- * the heading and staff extents, which must not be split across pages.
+/** Notes as printed lines: each line as typed, wrapped to `width`; a blank
+ * line stays blank (an empty string).
  */
-function scoreParts(doc: ScoreDocument, preview: Preview, placed: PlacedChord[]): ScoreParts {
+export function wrapNotes(text: string, measure: TextMeasurer, width: number, font = `${ENGRAVING.notesSize}px ${FONT}`): string[] {
+  measure.font = font;
+  const lines: string[] = [];
+  for (const line of text.replace(/\r\n?/g, '\n').trim().split('\n')) {
+    let current = '';
+    for (const word of line.trim().split(/\s+/).filter(Boolean)) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && measure.measureText(next).width > width) { lines.push(current); current = word; }
+      else current = next;
+    }
+    lines.push(current);
+  }
+  return lines.join('') ? lines : [];
+}
+
+interface ScoreParts { width: number; height: number; body: string; blocks: { top: number; bottom: number }[] }
+/** The printed sheet: headings, each staff with its chords, then the notes.
+ * `blocks` are the extents which must not be split across pages.
+ */
+function scoreParts(doc: ScoreDocument, preview: Preview, placed: PlacedChord[], measure?: TextMeasurer): ScoreParts {
   const width = preview.width;
   const heading = doc.headers['sheet-heading'] || '';
   const title = doc.headers['sheet-title'] || doc.headers.name || 'Untitled chant';
@@ -279,19 +297,29 @@ function scoreParts(doc: ScoreDocument, preview: Preview, placed: PlacedChord[])
     blocks.push({ top: y, bottom });
     y += spec.advance + pad;
   }
+  const notes = measure ? wrapNotes(doc.sheetNotes, measure, width) : [];
+  if (notes.length) {
+    let line = bottom + ENGRAVING.notesGap;
+    for (const text of notes) {
+      line += ENGRAVING.notesLeading;
+      if (text) parts.push(`<text x="0" y="${line - ENGRAVING.notesLeading + ENGRAVING.notesSize}" font-size="${ENGRAVING.notesSize}">${escapeXml(text)}</text>`);
+      blocks.push({ top: line - ENGRAVING.notesLeading, bottom: line });
+    }
+    bottom = line;
+  }
   return { width, height: bottom + 8, body: `<g font-family="${escapeXml(FONT)}" fill="#000">${parts.join('')}</g>`, blocks };
 }
 
-export function scoreSvg(doc: ScoreDocument, preview: Preview, placed: PlacedChord[]): string {
-  const { width, height, body } = scoreParts(doc, preview, placed);
+export function scoreSvg(doc: ScoreDocument, preview: Preview, placed: PlacedChord[], measure?: TextMeasurer): string {
+  const { width, height, body } = scoreParts(doc, preview, placed, measure);
   return `<svg class="Exsurge" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}pt" height="${height}pt" viewBox="0 0 ${width} ${height}" text-rendering="geometricPrecision"><rect width="100%" height="100%" fill="white"/>${body}</svg>`;
 }
 
 /** Letter pages with the browser's print margins, one SVG per page (units are
  * PDF points). Staves are never split, and the headings stay with the first.
  */
-export function scorePages(doc: ScoreDocument, preview: Preview, placed: PlacedChord[]): string[] {
-  const { width, body, blocks } = scoreParts(doc, preview, placed);
+export function scorePages(doc: ScoreDocument, preview: Preview, placed: PlacedChord[], measure?: TextMeasurer): string[] {
+  const { width, body, blocks } = scoreParts(doc, preview, placed, measure);
   const { pageWidth, pageHeight, marginX, marginTop, marginBottom } = ENGRAVING;
   const room = pageHeight - marginTop - marginBottom;
   const pages: { top: number; bottom: number }[] = [];

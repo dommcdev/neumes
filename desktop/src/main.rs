@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use rune::prefs::Prefs;
-use rune::{AppSpec, FileDialogOptions, Key, KeyEvent, Tx};
+use rune::{AppSpec, FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -115,6 +115,8 @@ pub struct State {
     prefs: Prefs,
     draft_due: Option<f64>,
     pub images: images::Images,
+    /// The notes field; the engine holds what is saved.
+    pub notes: TextEdit,
     /// Counts LilyPond engravings started, so only the latest one opens.
     engraving: u64,
 }
@@ -129,7 +131,7 @@ impl State {
         let mut s = State {
             engine, score: None, zoom: 1.5, raster_zoom: 1.5, zoom_due: None, theme, menu_open: false,
             dialog: None, toast: None, toast_due: 0.0, drop_hover: false, window_width: 1100.0, drag: None,
-            prefs, draft_due: None, images: images::Images::default(), engraving: 0,
+            prefs, draft_due: None, images: images::Images::default(), notes: TextEdit::new(""), engraving: 0,
         };
         if s.prefs.contains(DRAFT) {
             s.dialog = Some(question("Recover unsaved chords?",
@@ -169,7 +171,8 @@ impl State {
     fn write_draft(&mut self) {
         self.draft_due = None;
         let result = match (&self.score, self.unsaved()) {
-            (Some(score), true) => match self.engine.call::<String>("serialize", json!([])) {
+            // Not "serialize", which would end the chord being typed between keystrokes.
+            (Some(score), true) => match self.engine.call::<String>("draft", json!([])) {
                 Ok(source) => self.prefs.set(DRAFT, &Draft { name: score.name.clone(), source }),
                 Err(_) => Ok(()),
             },
@@ -200,8 +203,8 @@ impl State {
 
     /// LilyPond engraves the score (without its chords) once, off the UI thread.
     fn engrave(&mut self, tx: &mut Tx, source: String, name: String, path: Option<PathBuf>, recovered: bool) {
-        let music = match self.engine.lily_music(&source) {
-            Ok(music) => music,
+        let (music, settings) = match self.engine.lily_music(&source).and_then(|m| Ok((m, self.engine.lily_settings()?))) {
+            Ok(found) => found,
             Err(e) => return self.toast(tx, format!("Could not open score: {e}")),
         };
         self.engraving += 1;
@@ -209,7 +212,7 @@ impl State {
         self.toast(tx, format!("Engraving {name} with LilyPond…"));
         let include = path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         let work = move || {
-            let engraved = lily::engrave(&music, include.as_deref().filter(|d| !d.as_os_str().is_empty()));
+            let engraved = lily::engrave(&music, include.as_deref().filter(|d| !d.as_os_str().is_empty()), &settings);
             if let Some(app) = APP.get() {
                 app.update(move |s: &mut State, tx| {
                     if s.engraving != id { return; }
@@ -228,6 +231,7 @@ impl State {
                 self.images.reset();
                 self.toast = None;
                 let disk = if recovered { String::new() } else { source };
+                self.notes = TextEdit::new(view.notes.clone());
                 self.score = Some(Score { path, name, disk, recovered, header_height: opened.header_height, view });
                 self.images.header_svg = opened.header;
                 let width = self.score.as_ref().map_or(PAPER_WIDTH, |s| if s.lily() { s.view.width } else { PAPER_WIDTH });
@@ -431,9 +435,18 @@ impl State {
         }
     }
 
+    /// After the notes field changes.
+    pub fn notes_changed(&mut self, tx: &mut Tx) {
+        if self.score.is_none() { return; }
+        if let Err(e) = self.engine.run("setNotes", json!([self.notes.text])) { eprintln!("neumes: {e}"); }
+        self.refresh(tx);
+    }
+
     // Pointer input on a staff, in staff points from the top of its image.
     pub fn press(&mut self, tx: &mut Tx, staff: usize, x: f32, y: f32, clicks: u32, fine: bool) {
         self.menu_open = false;
+        // Chord keys go to the score again, not the notes.
+        tx.blur();
         if self.score.is_none() { return; }
         let result = if clicks >= 2 {
             self.engine.run("editAt", json!([staff, x, y]))
@@ -583,6 +596,11 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if s.score.is_none() || s.menu_open { return false; }
+    // Keys the notes field passed on: Escape leaves it, the rest are not chords.
+    if tx.focused() == Some("notes") {
+        if key == "Escape" { tx.blur(); return true; }
+        return false;
+    }
     if !alt && (key == "PageUp" || key == "PageDown") {
         tx.scroll_page("workspace", if key == "PageUp" { -1 } else { 1 });
         return true;

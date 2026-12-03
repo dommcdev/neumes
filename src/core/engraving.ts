@@ -27,6 +27,10 @@ export const ENGRAVING = {
   systemStep: 87.964,
   chordSize: 9,
   chordGap: 14,
+  // Notes after the score (\printsheetnotes in the chant sheet template).
+  notesSize: pt(13),
+  notesLeading: pt(16),
+  notesGap: pt(20),
 } as const;
 export const FONT = '"TeX Gyre Pagella", serif';
 export const INITIAL_FONT = '"EB Garamond", serif';

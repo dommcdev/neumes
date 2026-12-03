@@ -224,7 +224,12 @@ function buildPaper(): void {
   workspace.innerHTML = `<div class="paper-slot"><article class="paper" aria-label="${escapeXml(editor.doc.name)}">
     <header class="sheet-header">${h['sheet-heading'] ? `<p class="sheet-heading">${escapeXml(h['sheet-heading'])}</p>` : ''}<h1 class="sheet-title">${escapeXml(h['sheet-title'] || h.name || 'Untitled chant')}</h1>${h['sheet-subtitle'] ? `<p class="sheet-subtitle">${escapeXml(h['sheet-subtitle'])}</p>` : ''}</header>
     ${editor.preview.staves.map((staff, index) => `<div class="staff" data-staff="${index}"><div class="engraving">${staff.svg}</div><svg class="overlay" xmlns="http://www.w3.org/2000/svg" aria-label="Staff ${index + 1} chord editor"></svg></div>`).join('')}
+    <textarea class="sheet-notes" rows="1" spellcheck="true" aria-label="Notes" placeholder="Add notes to print after the score"></textarea>
     </article></div>`;
+  const notes = workspace.querySelector<HTMLTextAreaElement>('.sheet-notes')!;
+  notes.value = editor.doc.sheetNotes;
+  notes.addEventListener('input', () => { if (editor) { editor.doc.sheetNotes = notes.value; refresh(); } });
+  notes.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); workspace.focus(); } });
 }
 
 function refresh(): void {
@@ -345,7 +350,8 @@ menu.addEventListener('click', event => {
 document.querySelector('.empty-open')!.addEventListener('click', () => void action('open'));
 
 document.addEventListener('keydown', event => {
-  if (dialog.open || busy || (event.target as Element).matches('input,textarea,[contenteditable=true]')) return;
+  if (dialog.open || busy) return;
+  const typing = (event.target as Element).matches('input,textarea,[contenteditable=true]');
   const ctrl = event.ctrlKey || event.metaKey, shift = event.shiftKey, alt = event.altKey;
   const key = event.key, lower = key.toLowerCase();
   if (key === 'Escape' && !menu.hidden) { toggleMenu(false); workspace.focus(); event.preventDefault(); return; }
@@ -355,7 +361,7 @@ document.addEventListener('keydown', event => {
     void action(names[lower]); return;
   }
   if (key === 'F1') { event.preventDefault(); help(); return; }
-  if (!editor || !menu.hidden) return;
+  if (!editor || !menu.hidden || typing) return;
   let handled = true;
   if (!alt && (key === 'PageUp' || key === 'PageDown')) workspace.scrollBy(0, workspace.clientHeight * .85 * (key === 'PageUp' ? -1 : 1));
   else handled = editorKey(editor, { key, ctrl, shift, alt });

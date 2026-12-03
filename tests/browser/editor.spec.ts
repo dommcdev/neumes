@@ -251,6 +251,30 @@ test('zoom controls change scale, not the score layout or document', async ({ pa
   await expect(page.locator('.dirty')).toHaveCount(0);
 });
 
+test('notes below the score save to the file, print, and leave chord keys alone', async ({ page }) => {
+  await nativeFile(page);
+  await page.keyboard.press('Control+o');
+  const notes = page.getByRole('textbox', { name: 'Notes' });
+  await page.emulateMedia({ media: 'print' });
+  await expect(notes).not.toBeVisible();
+  await page.emulateMedia({ media: 'screen' });
+  await notes.click();
+  await page.keyboard.type('Capo 2');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Verses 1 and 3');
+  await expect(page.locator('[data-chord]')).toHaveCount(0);
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('.dirty')).toHaveCount(0);
+  const saved = await onDisk(page);
+  expect(saved).toContain('sheet-notes: Capo 2\n Verses 1 and 3;;\n%%');
+  expect(new ScoreDocument(saved).music).toBe(SOURCE);
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('Em');
+  await expect(page.locator('[data-chord="n1"]')).toHaveText('Em');
+  await page.emulateMedia({ media: 'print' });
+  await expect(notes).toBeVisible();
+});
+
 test('PDF export uses print layout without chrome, selections, or musical changes', async ({ page }) => {
   await drop(page); await expect(page.locator('.paper')).toBeVisible();
   await page.keyboard.type('Dm'); await page.keyboard.press('Enter');

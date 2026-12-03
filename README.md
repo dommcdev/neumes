@@ -31,12 +31,23 @@ bun run cli set-chord score.gabc --note n12 --chord Am
 bun run cli remove-chord score.gabc --note n12
 ```
 
-Chord commands save changes to the file. The same commands work on `.ly`
-files when LilyPond is installed. For more commands, use:
+Chord commands save changes to the file. A chord can be any text, not only a
+chord symbol; typing `b` after a root or a number gives ♭ (`Bb7b9` → `B♭7♭9`).
+`set-notes --text "Capo 2"` sets the notes printed after the score. The same
+commands work on `.ly` files when LilyPond is installed. For more commands, use:
 
 ```sh
 bun run cli --help
 ```
+
+## Notes after the score
+
+Below the score is a field for notes, such as a capo or the verses to sing.
+Each line you type is a line of the notes, and a blank line stays blank. They
+print right after the score. In GABC they are the `sheet-notes` header (lines
+after the first start with a space, which TeX skips); in LilyPond they are a
+`\markup` after the last `\score`, marked `neumes-notes`. Like chords, adding
+and removing notes leaves the rest of the file as it was.
 
 ## Desktop app
 
@@ -70,6 +81,11 @@ A chord is saved as a text script on its note, `a4^\markup \bold "Am"`, and
 LilyPond places it when it prints. Existing `^"Am"` chords are picked up too.
 As with GABC, Neumes only adds or removes chord annotations; unchanged files
 save byte-for-byte identical. Export to PDF runs LilyPond on the saved text.
+
+Chords go on the melody: the first staff of the score and, where that staff has
+two parts (such as soprano and alto), the higher one. LilyPond names each
+notehead's voice while it engraves for the editor (`VOICE_SETTINGS` in
+`src/core/lilypond.ts`), without changing the score.
 
 Limits: a `<…>` chord takes one chord symbol, manual offsets (Shift+arrows)
 apply to GABC only, and a note used twice (through a variable or

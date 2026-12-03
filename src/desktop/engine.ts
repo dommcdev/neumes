@@ -6,7 +6,7 @@ import { ScoreDocument } from '../core/document.ts';
 import { Editor } from '../core/editor.ts';
 import { ENGRAVING, FONT } from '../core/engraving.ts';
 import { editorKey, movesCursor, type KeyInput } from '../core/keys.ts';
-import { chordMarkup, LilyDocument, lilyMusic, readGeometry, type Geometry } from '../core/lilypond.ts';
+import { chordMarkup, LilyDocument, lilyMusic, readGeometry, VOICE_SETTINGS, type Geometry } from '../core/lilypond.ts';
 import { escapeXml, renderScore, scorePages, staffPad, SCORE_WIDTH, type Exsurge, type TextMeasurer } from '../core/render.ts';
 
 declare const exsurge: Exsurge;
@@ -78,6 +78,9 @@ const api = {
   /** What LilyPond should engrave for the editor: the score without its chords. */
   lilyMusic(source: string): string { return lilyMusic(source); },
 
+  /** LilyPond settings for that engraving (`-dinclude-settings`), naming each notehead's voice. */
+  lilySettings(): string { return VOICE_SETTINGS; },
+
   /** Opens a LilyPond score from LilyPond's engraving of `lilyMusic(source)`:
    * `geometry` with point-and-click links into `file`, `display` to show.
    */
@@ -112,6 +115,7 @@ const api = {
       canRedo: ed.canRedo,
       editing: ed.editing,
       name: ed.doc.name,
+      notes: ed.doc.sheetNotes,
       cursor: { staff: cursor.staff, x: cursor.x, y: cursor.y, noteY: cursor.noteY },
       selected: selected ? { staff: selected.staff, x: selected.x, top: selected.top, bottom: selected.bottom, width: selected.width } : null,
       // Pages never change; their chords are a separate image.
@@ -126,6 +130,7 @@ const api = {
       canRedo: ed.canRedo,
       editing: ed.editing,
       name: ed.doc.name,
+      notes: ed.doc.sheetNotes,
       cursor: { staff: cursor.staff, x: cursor.x, y: cursor.y, noteY: cursor.noteY },
       selected: selected ? { staff: selected.staff, x: selected.x, top: selected.top, bottom: selected.bottom, width: selected.width } : null,
       staves: ed.preview.staves.map((spec, index) => {
@@ -159,6 +164,9 @@ const api = {
     const handled = editorKey(current(), input);
     return { handled, reveal: handled && movesCursor(input.key) };
   },
+
+  /** The notes printed after the score. */
+  setNotes(text: string): void { current().doc.sheetNotes = text; },
 
   undo(): void { current().undo(); },
   redo(): void { current().redo(); },
@@ -204,6 +212,9 @@ const api = {
     return ed.doc.serialize();
   },
 
+  /** The text for the unsaved-work draft, leaving any chord being typed open. */
+  draft(): string { return current().doc.serialize(); },
+
   /** After a successful write, that text is the new clean state. */
   saved(source: string): void {
     const ed = current();
@@ -215,7 +226,7 @@ const api = {
     const ed = current();
     ed.finish();
     if (!(ed.doc instanceof ScoreDocument)) throw new Error('LilyPond scores are exported by LilyPond.');
-    return scorePages(ed.doc, ed.preview, ed.placed);
+    return scorePages(ed.doc, ed.preview, ed.placed, measure);
   },
 
 };

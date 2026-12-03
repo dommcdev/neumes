@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { encodeLilyChord, LilyDocument, lilyMusic, readGeometry } from '../src/core/lilypond.ts';
+import { encodeLilyChord, encodeLilyNotes, LilyDocument, lilyMusic, readGeometry } from '../src/core/lilypond.ts';
 import { Editor } from '../src/core/editor.ts';
 import { editorKey } from '../src/core/keys.ts';
 import { nativeMeasure } from '../src/native.ts';
@@ -29,6 +29,13 @@ describe('LilyPond chord annotations, without LilyPond', () => {
     expect(music).toContain('d4 e <f a>2 g4\\fermata  r4 a4');
     expect(encodeLilyChord('F♯m7')).toBe('^\\markup \\bold "F♯m7"');
     expect(() => encodeLilyChord('"oops"')).toThrow();
+    expect(encodeLilyChord('Capo 2')).toBe('^\\markup \\bold "Capo 2"');
+  });
+  test('notes are a marked markup, removed from what LilyPond engraves for the editor', () => {
+    const notes = encodeLilyNotes('Capo 2 "soft"\n\nOrgan \\ piano');
+    expect(notes).toBe(`\\markup \\override #'(neumes-notes . #t) \\column {\n  \\wordwrap-string "Capo 2 \\"soft\\""\n  \\null\n  \\wordwrap-string "Organ \\\\ piano"\n}`);
+    expect(encodeLilyNotes(' \n ')).toBe('');
+    expect(lilyMusic(`${SOURCE}\n${notes}\n`)).toBe(lilyMusic(SOURCE));
   });
 });
 
@@ -77,6 +84,37 @@ describe.skipIf(!hasLilyPond)('LilyPond scores', () => {
     expect(doc.chords.find(c => c.note === 'n5')).toMatchObject({ text: 'A7', dx: 0, dy: 0 });
     expect(editor.placed.find(p => p.note === 'n5')!.baseline).toBeLessThan(editor.preview.positions[4].noteY);
     expect(doc.serialize()).toContain('a4^\\markup \\bold "A7"( b)');
+  });
+
+  test('notes go after the score, and removing them restores the file', async () => {
+    const { doc } = await open();
+    doc.sheetNotes = 'Capo 2\n\nVerses 1 and 3';
+    doc.setChord('n1', 'Any text');
+    const saved = doc.serialize();
+    expect(saved).toContain(`\\score { << \\new Voice = "v" \\melody \\new Lyrics \\lyricsto "v" \\words >> }\n\n${encodeLilyNotes(doc.sheetNotes)}\n`);
+    expect(lilyMusic(saved)).toBe(doc.music);
+    const { doc: reloaded } = await open(saved);
+    expect(reloaded.sheetNotes).toBe('Capo 2\n\nVerses 1 and 3');
+    expect(reloaded.chords.find(c => c.note === 'n1')!.text).toBe('Any text');
+    expect(reloaded.serialize()).toBe(saved);
+    reloaded.sheetNotes = '';
+    reloaded.removeChord('n1');
+    expect(reloaded.serialize()).toBe(SOURCE);
+  });
+
+  test('only the melody takes chords: the first staff, and its top part', async () => {
+    const source = `\\version "2.24.0"
+upper = \\relative c'' { c4 d e f | g2 g }
+alto = \\relative c' { e4 f8 g a4 a | b2 b }
+bass = \\relative c { c4 c c c | g2 g }
+\\score { \\new ChoirStaff <<
+  \\new Staff << \\new Voice { \\voiceOne \\upper } \\new Voice { \\voiceTwo \\alto } >>
+  \\new Staff { \\clef bass \\bass }
+>> }
+`;
+    const { doc } = await open(source);
+    expect(doc.notes.map(n => n.line)).toEqual(Array(6).fill(2));
+    expect(doc.notes.map(n => n.notation)).toEqual(['c4', 'd', 'e', 'f', 'g2', 'g']);
   });
 
   test('CLI inspect, set-chord and render', async () => {

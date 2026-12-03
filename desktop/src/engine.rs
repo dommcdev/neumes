@@ -44,6 +44,8 @@ pub struct View {
     #[serde(rename = "canRedo")]
     pub can_redo: bool,
     pub editing: bool,
+    /// The notes printed after the score.
+    pub notes: String,
     pub cursor: Cursor,
     pub selected: Option<Selected>,
     pub staves: Vec<Staff>,
@@ -149,6 +151,10 @@ impl Engine {
     pub fn lily_music(&self, source: &str) -> Result<String, String> {
         self.call("lilyMusic", json!([source]))
     }
+    /// LilyPond settings that name each notehead's voice, for `lily::engrave`.
+    pub fn lily_settings(&self) -> Result<String, String> {
+        self.call("lilySettings", json!([]))
+    }
     pub fn open_lily(&self, source: &str, name: &str, engraved: &crate::lily::Engraved) -> Result<Opened, String> {
         self.call("openLily", json!([source, name, engraved.geometry, engraved.file, engraved.display]))
     }
@@ -218,7 +224,7 @@ mod tests {
         let engine = Engine::new().unwrap();
         let music = engine.lily_music(source).unwrap();
         assert!(!music.contains("Am"));
-        let engraved = crate::lily::engrave(&music, None).unwrap();
+        let engraved = crate::lily::engrave(&music, None, &engine.lily_settings().unwrap()).unwrap();
         engine.open_lily(source, "test.ly", &engraved).unwrap();
         assert_eq!(engine.serialize().unwrap(), source);
         let view = engine.view().unwrap();

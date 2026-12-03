@@ -14,6 +14,7 @@ const help = `Neumes — individual-note chord editing for GABC and LilyPond
   bun run cli set-chord SCORE.gabc --note n12 --chord Am [--expect VERSION]
   bun run cli remove-chord SCORE.gabc --note n12 [--expect VERSION]
   bun run cli apply SCORE.gabc --edits edits.json [--expect VERSION]
+  bun run cli set-notes SCORE.gabc --text "Capo 2" [--expect VERSION]
   bun run cli validate SCORE.gabc
   bun run cli render SCORE.gabc --output score.svg
 
@@ -23,7 +24,9 @@ Edits JSON: {"version":"<version from inspect>","edits":[
 ]}
 An edits array is also accepted. --edits - reads stdin.
 
-inspect returns every individual note, its pitch, syllable, group, and chord.
+inspect returns every individual note, its pitch, syllable, group, and chord,
+and the notes printed after the score (sheetNotes). set-notes --text "" removes
+them; --text - reads stdin. GABC keeps them in the sheet-notes header.
 All commands return JSON (except help). Edits are atomic and preserve the music.
 --dry-run validates and reports a proposed edit without writing.
 --width N chooses the rendering width (default ${SCORE_WIDTH}).
@@ -41,9 +44,9 @@ function parseArgs(args: string[]): { command: string; path: string; options: Re
   const options: Record<string, string | boolean> = {};
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i];
-    if (!['--note', '--chord', '--edits', '--expect', '--output', '--width', '--json', '--dry-run'].includes(key)) throw new Error(`Unknown argument: ${key}`);
+    if (!['--note', '--chord', '--text', '--edits', '--expect', '--output', '--width', '--json', '--dry-run'].includes(key)) throw new Error(`Unknown argument: ${key}`);
     if (key === '--json' || key === '--dry-run') options[key.slice(2)] = true;
-    else { const value = rest[++i]; if (!value || value.startsWith('--')) throw new Error(`Missing value for ${key}`); options[key.slice(2)] = value; }
+    else { const value = rest[++i]; if (value === undefined || (key !== '--text' && (!value || value.startsWith('--')))) throw new Error(`Missing value for ${key}`); options[key.slice(2)] = value; }
   }
   return { command, path, options };
 }
@@ -60,7 +63,7 @@ async function atomicSave(path: string, source: string, expected: string): Promi
   } finally { await unlink(temporary).catch(() => {}); }
 }
 
-/** set-chord, remove-chord and apply. Returns whether the command edits. */
+/** set-chord, remove-chord, apply and set-notes. Returns whether the command edits. */
 async function edit(doc: ChordDocument, command: string, options: Record<string, string | boolean>, originalVersion: string): Promise<boolean> {
   let changed = false;
   if (command === 'set-chord' || command === 'remove-chord') {
@@ -69,6 +72,11 @@ async function edit(doc: ChordDocument, command: string, options: Record<string,
       if (typeof options.chord !== 'string') throw new Error('--chord is required.');
       doc.setChord(options.note, options.chord);
     } else doc.removeChord(options.note);
+    changed = true;
+  }
+  if (command === 'set-notes') {
+    if (typeof options.text !== 'string') throw new Error('--text is required.');
+    doc.sheetNotes = options.text === '-' ? await Bun.stdin.text() : options.text;
     changed = true;
   }
   if (command === 'apply') {
@@ -94,7 +102,7 @@ async function lily(command: string, target: string, source: string, options: Re
   const doc = new LilyDocument(source, readGeometry(engraved.geometry, engraved.file), basename(target));
   const changed = await edit(doc, command, options, originalVersion);
   if (command === 'inspect') {
-    console.log(JSON.stringify({ name: doc.name, headers: doc.headers, version: originalVersion, notes: doc.notes.map(n => ({ id: n.id, index: n.index, lyric: n.lyric, notation: n.notation, line: n.line, column: n.column, page: n.page + 1, chord: doc.chords.find(c => c.note === n.id)?.text ?? null })) }, null, 2));
+    console.log(JSON.stringify({ name: doc.name, headers: doc.headers, version: originalVersion, sheetNotes: doc.sheetNotes, notes: doc.notes.map(n => ({ id: n.id, index: n.index, lyric: n.lyric, notation: n.notation, line: n.line, column: n.column, page: n.page + 1, chord: doc.chords.find(c => c.note === n.id)?.text ?? null })) }, null, 2));
     return;
   }
   if (command === 'render') {
@@ -116,7 +124,7 @@ async function lily(command: string, target: string, source: string, options: Re
 async function main(): Promise<void> {
   const { command, path, options } = parseArgs(process.argv.slice(2));
   if (command === 'help' || command === '--help' || command === '-h') { console.log(help); return; }
-  if (!['inspect', 'set-chord', 'remove-chord', 'apply', 'validate', 'render'].includes(command)) throw new Error(`Unknown command: ${command}. Use --help.`);
+  if (!['inspect', 'set-chord', 'remove-chord', 'apply', 'set-notes', 'validate', 'render'].includes(command)) throw new Error(`Unknown command: ${command}. Use --help.`);
   const ly = path.toLowerCase().endsWith('.ly');
   if (!ly && !path.toLowerCase().endsWith('.gabc')) throw new Error('Provide a .gabc or .ly file.');
   const target = await realpath(path);
@@ -130,9 +138,10 @@ async function main(): Promise<void> {
   const preview = renderScore(doc, exsurge, measure, width);
   if (options.expect && options.expect !== originalVersion) throw new Error('Stale score version. Inspect the current file before editing.');
   const changed = await edit(doc, command, options, originalVersion);
-  const placed = layoutChords(doc, preview, measure, changed || command === 'render');
+  // Notes never move chords; chord edits place every chord again.
+  const placed = layoutChords(doc, preview, measure, (changed && command !== 'set-notes') || command === 'render');
   if (command === 'inspect') {
-    console.log(JSON.stringify({ name: doc.name, headers: doc.headers, version: originalVersion, musicalRevision: revision(doc), width, notes: doc.notes.map(n => ({ id: n.id, index: n.index, lyric: n.lyric, pitch: n.pitch, staffPosition: n.staffPosition, group: n.group, repeat: n.repeat, notation: n.gabc, chord: doc.chords.find(c => c.note === n.id)?.text ?? null, staff: preview.positions[n.index].staff + 1 })) }, null, 2));
+    console.log(JSON.stringify({ name: doc.name, headers: doc.headers, version: originalVersion, sheetNotes: doc.sheetNotes, musicalRevision: revision(doc), width, notes: doc.notes.map(n => ({ id: n.id, index: n.index, lyric: n.lyric, pitch: n.pitch, staffPosition: n.staffPosition, group: n.group, repeat: n.repeat, notation: n.gabc, chord: doc.chords.find(c => c.note === n.id)?.text ?? null, staff: preview.positions[n.index].staff + 1 })) }, null, 2));
     return;
   }
   if (command === 'render') {
@@ -140,7 +149,7 @@ async function main(): Promise<void> {
     const regular = (await readFile(new URL('../public/fonts/EBGaramond.ttf', import.meta.url))).toString('base64');
     const italic = (await readFile(new URL('../public/fonts/EBGaramond-Italic.ttf', import.meta.url))).toString('base64');
     const fonts = `<defs><style>@font-face{font-family:'EB Garamond';src:url(data:font/ttf;base64,${regular});font-weight:400 800;font-style:normal}@font-face{font-family:'EB Garamond';src:url(data:font/ttf;base64,${italic});font-weight:400 800;font-style:italic}</style></defs>`;
-    await writeFile(options.output, scoreSvg(doc, preview, placed).replace(/(<svg[^>]*>)/, `$1${fonts}`));
+    await writeFile(options.output, scoreSvg(doc, preview, placed, measure).replace(/(<svg[^>]*>)/, `$1${fonts}`));
     console.log(JSON.stringify({ ok: true, output: options.output, staves: preview.staves.length })); return;
   }
   const serialized = doc.serialize();

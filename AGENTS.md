@@ -9,7 +9,8 @@
   logic in `src/core/` (e.g. `keys.ts`), not in Rust. `bun run test:desktop`.
 - LilyPond (`.ly`) support is desktop and CLI only. `src/core/lilypond.ts`
   reads note positions from LilyPond's point-and-click SVG; never parse
-  LilyPond syntax beyond chord annotations and note tokens. Edits must not
+  LilyPond syntax beyond chord annotations, the notes block (and the end of
+  `\score`, where new notes go) and note tokens. Edits must not
   re-run LilyPond (it engraves once at open, and again only to export).
   Tests that need LilyPond skip when it isn't installed.
 - Individual notes are targets, including implicit repeated strophae/virgae.

@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ScoreDocument, revision, validChord } from '../src/core/document.ts';
+import { ScoreDocument, revision, validChord, validChordText } from '../src/core/document.ts';
 import { renderScore, layoutChords, scoreSvg, scorePages, prepareRendererSource } from '../src/core/render.ts';
 import { editorKey } from '../src/core/keys.ts';
 import { Editor } from '../src/core/editor.ts';
@@ -71,6 +71,36 @@ describe('lossless individual-note document', () => {
     expect(() => doc.setChord('n999', 'C')).toThrow('Unknown note');
     expect(() => doc.setChord('n1', 'C\\input{evil}')).toThrow('Unsupported chord');
     for (const chord of ['Am', 'G/B', 'F♯M7', 'B♭', 'C7(♯9)', 'N.C.']) expect(validChord(chord)).toBe(true);
+  });
+  test('any typed text is a chord, but foreign above-line text must be a chord symbol', () => {
+    const doc = new ScoreDocument(SOURCE);
+    doc.setChord('n2', 'Capo 2 / tacet');
+    const reload = new ScoreDocument(doc.serialize());
+    expect(reload.chords.find(c => c.note === 'n2')!.text).toBe('Capo 2 / tacet');
+    expect(reload.serialize()).toBe(doc.serialize());
+    for (const text of ['', ' ', 'a]b', 'a{b', 'a%b', 'a\\b', 'x'.repeat(41)]) expect(validChordText(text)).toBe(false);
+    // <alt> text that isn't a chord stays as it was, not an editable chord.
+    expect(new ScoreDocument('name:T;\n%%\n(c4) <alt>Ps. 1</alt>A(g) (::)\n').chords).toEqual([]);
+  });
+  test('notes after the score live in the sheet-notes header', () => {
+    const doc = new ScoreDocument(SOURCE);
+    expect(doc.sheetNotes).toBe('');
+    doc.sheetNotes = 'Capo 2.\nVerses 1 & 3; 50% {quiet}\n\nOrgan intro.';
+    const saved = doc.serialize();
+    // Gregorio would join a line's first word to its \string\n: those lines start with a space.
+    expect(saved).toContain('mode:3;\r\nsheet-notes: Capo 2.\r\n Verses 1 & 3; 50% {quiet}\r\n\r\n Organ intro.;;\r\n%%\r\n');
+    const reload = new ScoreDocument(saved);
+    expect(reload.sheetNotes).toBe(doc.sheetNotes);
+    expect(reload.headers['sheet-title']).toBe('Introit');
+    expect(reload.music).toBe(doc.music);
+    expect(revision(reload)).toBe(revision(doc));
+    expect(reload.dirty).toBe(false);
+    reload.sheetNotes = 'One line';
+    expect(new ScoreDocument(reload.serialize()).sheetNotes).toBe('One line');
+    reload.sheetNotes = '';
+    expect(reload.serialize()).toBe(SOURCE);
+    doc.sheetNotes = 'Ends with;';
+    expect(() => doc.serialize()).toThrow('cannot end with');
   });
   test('unsupported or malformed notation fails explicitly', () => {
     for (const source of ['no header', 'name:T;\n%%\n(c4) A(g', 'name:T;\n%%\n(c4) A(g@h)', 'name:T;\n%%\n(c4) A(g|text)']) expect(() => new ScoreDocument(source)).toThrow();
@@ -229,6 +259,16 @@ describe('shared shell helpers', () => {
     expect(editorKey(editor, key('PageDown'))).toBe(false);
     expect(editorKey(editor, key('a', { alt: true }))).toBe(false);
   });
+  test('typing takes any letters; b is a flat only after a root or a number', () => {
+    const { doc, preview, measure } = create();
+    const editor = new Editor(doc, preview, measure);
+    const type = (text: string) => { for (const c of text) editorKey(editor, key(c)); editorKey(editor, key('Enter')); };
+    editor.select(1); type('Bbm7b5/Ab');
+    editor.select(2); type('sub{x}');
+    expect(doc.chords.find(c => c.note === 'n2')!.text).toBe('B♭m7♭5/A♭');
+    expect(doc.chords.find(c => c.note === 'n3')!.text).toBe('subx');
+    expect(new ScoreDocument(doc.serialize()).chords.find(c => c.note === 'n3')!.text).toBe('subx');
+  });
   test('printed pages keep whole staves and the headings', () => {
     const source = readFileSync(join(import.meta.dir, 'fixtures/salve-regina.gabc'), 'utf8');
     const { doc, measure, preview } = create(source);
@@ -236,6 +276,9 @@ describe('shared shell helpers', () => {
     expect(pages.length).toBe(2);
     for (const page of pages) expect(page).toStartWith('<svg class="Exsurge"');
     expect(pages[0]).toContain('Salve Regina');
+    doc.sheetNotes = 'Capo 2 &amp; more';
+    const withNotes = scorePages(doc, preview, layoutChords(doc, preview, measure), measure);
+    expect(withNotes.at(-1)).toContain('>Capo 2 &amp;amp; more</text>');
   });
 });
 

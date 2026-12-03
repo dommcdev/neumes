@@ -198,6 +198,13 @@ kbd { font-family: inherit; font-size: 11px; color: var(--subtle); white-space: 
 .sheet-title { font-size: 23.9103px; font-weight: 700; font-style: italic; line-height: 28.8917px; margin: 0; }
 .sheet-subtitle { font-size: 11.9552px; font-weight: 700; font-style: italic; line-height: 14.944px; margin: 0; }
 .staff { position: relative; width: 522px; touch-action: none; }
+.sheet-notes {
+  display: block; width: 522px; margin: 19.917px 0 0; padding: 0; border: 0; outline: none; resize: none;
+  field-sizing: content; min-height: 15.934px; overflow: hidden; background: transparent; color: var(--ink);
+  font: 12.946px/15.934px 'TeX Gyre Pagella', serif; text-rendering: geometricPrecision; user-select: text;
+}
+.sheet-notes::placeholder { color: var(--subtle); }
+.sheet-notes:focus { box-shadow: 0 0 0 3px var(--paper-border); border-radius: 2px; }
 .engraving { position: absolute; left: 0; width: 522px; pointer-events: none; }
 .engraving > svg { display: block; overflow: visible; filter: var(--engraving-filter); }
 .overlay { position: absolute; left: 0; top: 0; overflow: visible; cursor: crosshair; }
@@ -301,4 +308,6 @@ dialog p { font-size: 14px; line-height: 1.6; color: var(--muted); margin: 0 0 2
   .sheet-header { break-after: avoid; }
   .overlay .cursor, .overlay .selected { display: none; }
   .staff { break-inside: avoid; }
+  .sheet-notes { color: #171713; box-shadow: none; }
+  .sheet-notes:placeholder-shown { display: none; }
 }

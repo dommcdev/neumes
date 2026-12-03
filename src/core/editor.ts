@@ -1,4 +1,4 @@
-import type { Chord, ChordDocument } from './document.ts';
+import { validChordText, type Chord, type ChordDocument } from './document.ts';
 import { CHORD_FONT, layoutChords, type PlacedChord, type Preview, type TextMeasurer } from './render.ts';
 
 interface Snapshot { chords: Chord[]; cursor: number; selected: string | null }
@@ -30,12 +30,15 @@ export class Editor<D extends ChordDocument = ChordDocument> {
   finish(): void { this.editing = false; this.pending = ''; }
   startEdit(): void { const c = this.doc.chords.find(c => c.note === this.selected); if (c) { this.record(); this.pending = c.text; this.editing = true; } }
   type(text: string): void {
+    // Any text goes, except what the score formats can't hold.
+    if (!validChordText(`x${this.pending}${text}`) || (!this.pending && !text.trim())) return;
     if (!this.editing) {
       this.record();
       if (!this.selected) { this.selected = this.doc.notes[this.cursor].id; this.doc.chords.push({ note: this.selected, text: '', dx: 0, dy: 0, autoX: 0, autoRaise: 0 }); }
       this.pending = ''; this.editing = true;
     }
-    this.pending += text.replaceAll('#', '♯').replaceAll('b', '♭');
+    // A b after a root (Bb, F/Ab) or a number (7b9) is a flat; other letters stay as typed.
+    for (const c of text) this.pending += c === '#' ? '♯' : c === 'b' && /(?:^|\/|\()[A-G]$|[\d(]$/.test(this.pending) ? '♭' : c;
     this.doc.chords.find(c => c.note === this.selected)!.text = this.pending;
     this.layout();
   }
