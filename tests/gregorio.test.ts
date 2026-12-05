@@ -13,7 +13,7 @@ test.skipIf(!process.env.NEUMES_GREGORIO)('all individual chords survive Gregori
     const source = 'name:Spacing test;\n%%\n(c4) Dó(ghg/hsss/hvv)mi(hi)nus(g.) (::)\n';
     const doc = new ScoreDocument(source), measure = nativeMeasure();
     const preview = renderScore(doc, exsurge, measure);
-    for (const n of doc.notes) doc.setChord(n.id, ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'B', 'C7', 'Dm7', 'Em7', 'F7'][n.index]);
+    for (const n of doc.notes) doc.setChord(n.id, ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'B', 'C7', 'Dm7', '(Em7)', 'F7'][n.index]);
     layoutChords(doc, preview, measure);
     await writeFile(join(dir, 'base.gabc'), source);
     await writeFile(join(dir, 'chords.gabc'), doc.serialize());

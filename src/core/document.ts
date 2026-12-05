@@ -114,7 +114,8 @@ function decode(content: string): Omit<Chord, 'note'> | undefined {
   if (validChord(content)) return { text: content, dx: 0, dy: 0, autoX: 0, autoRaise: 0 };
   const match = /^\\kern (-?[\d.]+)bp\\raise (-?[\d.]+)bp\\hbox\{\\raise (-?[\d.]+)bp\\hbox\{\\fontsize\{9bp\}\{11bp\}\\selectfont\\upshape\\bfseries ([\s\S]*)\}\}$/.exec(content);
   if (!match) return;
-  const text = match[4].replaceAll('\\ensuremath{\\sharp}', '♯').replaceAll('\\ensuremath{\\flat}', '♭');
+  const text = match[4].replaceAll('\\ensuremath{\\sharp}', '♯').replaceAll('\\ensuremath{\\flat}', '♭')
+    .replaceAll('\\char40 ', '(').replaceAll('\\char41 ', ')');
   const numbers = match.slice(1, 4).map(Number);
   // Neumes wrote this hook, so its text is whatever was typed.
   if (!validChordText(text) || !numbers.every(Number.isFinite)) return;
@@ -124,7 +125,9 @@ function decode(content: string): Omit<Chord, 'note'> | undefined {
 function encode(chord: Chord, note: Note): string {
   if (!validChordText(chord.text)) throw new Error(`Unsupported chord: ${chord.text}`);
   if (![chord.dx, chord.dy, chord.autoX, chord.autoRaise].every(Number.isFinite)) throw new Error('Offsets must be finite.');
-  const text = chord.text.replace(/[♯#]/g, '\\ensuremath{\\sharp}').replaceAll('♭', '\\ensuremath{\\flat}');
+  // Gregorio ends the note group at a literal parenthesis, even inside [nv:…].
+  const text = chord.text.replace(/[♯#]/g, '\\ensuremath{\\sharp}').replaceAll('♭', '\\ensuremath{\\flat}')
+    .replaceAll('(', '\\char40 ').replaceAll(')', '\\char41 ');
   // An undefined csname is TeX's harmless \relax. It carries repeat-target and
   // automatic-horizontal metadata without adding glyphs, spacing, or a preamble.
   const marker = `\\csname neumes@${note.repeat}@${chord.autoX}\\endcsname`;

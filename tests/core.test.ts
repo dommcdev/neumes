@@ -78,6 +78,11 @@ describe('lossless individual-note document', () => {
     const reload = new ScoreDocument(doc.serialize());
     expect(reload.chords.find(c => c.note === 'n2')!.text).toBe('Capo 2 / tacet');
     expect(reload.serialize()).toBe(doc.serialize());
+    // Gregorio would end the note group at a literal parenthesis.
+    doc.setChord('n3', '(Em)');
+    const saved = doc.serialize();
+    expect(saved).not.toMatch(/\[nv:[^\]]*[()]/);
+    expect(new ScoreDocument(saved).chords.find(c => c.note === 'n3')!.text).toBe('(Em)');
     for (const text of ['', ' ', 'a]b', 'a{b', 'a%b', 'a\\b', 'x'.repeat(41)]) expect(validChordText(text)).toBe(false);
     // <alt> text that isn't a chord stays as it was, not an editable chord.
     expect(new ScoreDocument('name:T;\n%%\n(c4) <alt>Ps. 1</alt>A(g) (::)\n').chords).toEqual([]);
