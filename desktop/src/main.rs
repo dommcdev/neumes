@@ -737,6 +737,10 @@ fn init() -> State {
 }
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("neumes {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let spec = AppSpec {
         min_size: Some((420.0, 400.0)),
         fonts: &[
