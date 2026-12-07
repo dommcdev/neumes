@@ -1,7 +1,9 @@
 //! The window: the same workspace, menu and dialogs as the web app (`src/main.ts`,
 //! `src/styles.css`), drawn by Rune. Staves are images of the engine's SVG.
 
-use rune::{col, el, icon, row, spacer, text, text_input, Cursor, Cx, Drag, El, Family, Phase, TextStyle, Tx};
+use std::path::Path;
+
+use rune::{col, el, icon, row, spacer, text, text_input, Cursor, Cx, Drag, El, Family, Phase, ScrollSpec, TextStyle, Tx};
 
 use crate::engine::BLEED;
 use crate::palette::{self, Palette};
@@ -34,17 +36,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_drop_files(|s: &mut State, files, tx| s.drop_files(tx, files))
         .accepts_extensions(crate::EXTENSIONS)
         .on_drop_hover(|s: &mut State, over, _| s.drop_hover = over)
-        .child(match &s.score {
-            Some(_) => workspace(s, &p, env.scale, dark),
-            None => empty(s, &p, env.scale, dark),
-        })
+        .child(
+            col().key("main").w_full().h_full()
+                .child(el().key("stage").w_full().grow(1.0).min_h(0.0).child(match &s.score {
+                    Some(_) => workspace(s, &p, env.scale, dark),
+                    None => empty(s, &p, env.scale, dark),
+                }))
+                .children(s.folder.as_ref().map(|folder| file_bar(s, &p, folder))),
+        )
         .child(file_label(s, &p))
         .child(menu_trigger(s, &p));
     if s.menu_open {
         root = root.child(menu(s, &p, env.scale, dark));
     }
     if let Some(message) = &s.toast {
-        root = root.child(toast(message, &p));
+        root = root.child(toast(message, &p).pb(if s.folder.is_some() { 180.0 } else { 50.0 }));
     }
     if s.drop_hover {
         root = root.child(
@@ -129,10 +135,97 @@ fn empty(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
                 .on_press_tx(|s: &mut State, tx: &mut Tx| s.action(tx, "open")),
         )
         .child(
-            text("or drag and drop one anywhere on this window")
-                .font(style(13.0, 400.0))
-                .color(p.subtle)
-                .mt(14.0),
+            row()
+                .mt(14.0)
+                .gap(4.0)
+                .child(text("Drag and drop one anywhere on this window, or").font(style(13.0, 400.0)).color(p.subtle))
+                .child(
+                    text("open a folder")
+                        .key("empty-open-folder")
+                        .font(style(13.0, 500.0))
+                        .color(p.accent)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Open a folder")
+                        .on_press_tx(|s: &mut State, tx: &mut Tx| s.action(tx, "open-folder")),
+                ),
+        )
+}
+
+/// The open folder's scores along the bottom of the window, one click to open each.
+fn file_bar(s: &State, p: &Palette, folder: &Path) -> El {
+    let current = s.score.as_ref().and_then(|score| score.path.as_deref());
+    let mut files = row().key("folder-files").w_full().flex_wrap().gap(6.0).px(16.0).pb(12.0);
+    for path in &s.folder_files {
+        let on = current == Some(path.as_path());
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let path = path.clone();
+        files = files.child(
+            el().key(format!("folder-file-{name}"))
+                .max_w(320.0)
+                .px(11.0)
+                .py(6.0)
+                .radius(7.0)
+                .fill(if on { p.soft } else { p.background })
+                .border(1.0, if on { p.accent_border } else { p.border })
+                .hover(p.soft)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(name.clone())
+                .checked(on)
+                .child(text(name).font(style(12.0, if on { 500.0 } else { 400.0 })).color(if on { p.accent } else { p.text }).truncate())
+                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_listed(tx, path.clone())),
+        );
+    }
+    let folder_name = folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().into_owned());
+    col()
+        .key("file-bar")
+        .w_full()
+        .fill(p.surface)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .px(16.0)
+                .py(8.0)
+                .items_center()
+                .child(icon(&palette::OPEN, 16.0).color(p.muted))
+                .child(text(folder_name).font(style(12.0, 500.0)).color(p.text).truncate())
+                .child(text(format!("{} scores", s.folder_files.len())).font(style(12.0, 400.0)).color(p.subtle))
+                .child(spacer())
+                .child(
+                    el().key("folder-change")
+                        .px(8.0)
+                        .py(4.0)
+                        .radius(6.0)
+                        .hover(p.soft)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Open another folder")
+                        .child(text("Change…").font(style(12.0, 400.0)).color(p.muted))
+                        .on_press_tx(|s: &mut State, tx: &mut Tx| s.action(tx, "open-folder")),
+                )
+                .child(
+                    el().key("folder-close")
+                        .size(26.0, 26.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(p.soft)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Close folder")
+                        .child(icon(&palette::CLOSE, 16.0).color(p.muted))
+                        .on_press_tx(|s: &mut State, tx: &mut Tx| s.action(tx, "close-folder")),
+                ),
+        )
+        .child(
+            col()
+                .key("folder-scroll")
+                .w_full()
+                .max_h(124.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(files),
         )
 }
 
@@ -423,6 +516,13 @@ fn menu(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
             true,
         ))
         .child(item(
+            "open-folder",
+            "Open folder…",
+            &palette::OPEN,
+            format!("{mod_}{shift}O"),
+            true,
+        ))
+        .child(item(
             "save",
             "Save to file",
             &palette::SAVE,
@@ -694,6 +794,7 @@ fn shortcuts(s: &State, p: &Palette) -> El {
         "Editor",
         vec![
             row_("Open file", &[&["Ctrl", "O"]]),
+            row_("Open folder", &[&["Ctrl", "Shift", "O"]]),
             row_("Save file", &[&["Ctrl", "S"]]),
             row_("Save as", &[&["Ctrl", "Shift", "S"]]),
             row_("Undo", &[&["Ctrl", "Z"]]),

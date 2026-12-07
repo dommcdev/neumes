@@ -24,6 +24,10 @@ use engine::Engine;
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 const PAPER_WIDTH: f32 = 612.0;
 const DRAFT: &str = "draft";
+/// The folder of the last score opened or saved, so file dialogs start there.
+const LAST_DIR: &str = "lastDir";
+/// The folder whose scores the file bar lists.
+const FOLDER: &str = "folder";
 const EXTENSIONS: &[&str] = &["gabc", "ly"];
 
 /// For work off the UI thread (LilyPond) to report back.
@@ -62,6 +66,7 @@ impl Score {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     Open,
+    OpenFolder,
     OpenPath(PathBuf),
 }
 
@@ -119,6 +124,9 @@ pub struct State {
     pub notes: TextEdit,
     /// Counts LilyPond engravings started, so only the latest one opens.
     engraving: u64,
+    /// The open folder and its scores, listed in the file bar.
+    pub folder: Option<PathBuf>,
+    pub folder_files: Vec<PathBuf>,
 }
 
 impl State {
@@ -132,7 +140,9 @@ impl State {
             engine, score: None, zoom: 1.5, raster_zoom: 1.5, zoom_due: None, theme, menu_open: false,
             dialog: None, toast: None, toast_due: 0.0, drop_hover: false, window_width: 1100.0, drag: None,
             prefs, draft_due: None, images: images::Images::default(), notes: TextEdit::new(""), engraving: 0,
+            folder: None, folder_files: Vec::new(),
         };
+        if let Some(folder) = s.prefs.get::<PathBuf>(FOLDER).filter(|f| f.is_dir()) { s.set_folder(folder); }
         if s.prefs.contains(DRAFT) {
             s.dialog = Some(question("Recover unsaved chords?",
                 "A local draft from your previous session is available. Recover it, then use Save as to write it to a file.",
@@ -246,6 +256,7 @@ impl State {
     }
 
     fn load_path(&mut self, tx: &mut Tx, path: PathBuf) {
+        self.remember_dir(path.parent());
         let name = file_name(&path);
         match read_score(&path) {
             Ok(source) => self.load(tx, source, name, Some(path), false),
@@ -268,8 +279,20 @@ impl State {
     fn proceed(&mut self, tx: &mut Tx, then: Then) {
         match then {
             Then::OpenPath(path) => self.load_path(tx, path),
+            Then::OpenFolder => {
+                let options = FileDialogOptions { title: "Open a folder of scores".into(), directory: self.last_dir(), ..Default::default() };
+                tx.open_folder(options, |s: &mut State, result, tx| match result {
+                    Ok(Some(folder)) => {
+                        s.remember_dir(Some(&folder));
+                        s.set_folder(folder);
+                        if s.folder_files.is_empty() { s.toast(tx, "No .gabc or .ly files in that folder."); }
+                    }
+                    Ok(None) => {}
+                    Err(e) => s.toast(tx, e.to_string()),
+                });
+            }
             Then::Open => {
-                let options = FileDialogOptions { title: "Open a score".into(), ..Default::default() }
+                let options = FileDialogOptions { title: "Open a score".into(), directory: self.last_dir(), ..Default::default() }
                     .filter("Scores", EXTENSIONS)
                     .filter("Gregorian chant", &["gabc"])
                     .filter("LilyPond", &["ly"]);
@@ -306,7 +329,7 @@ impl State {
             }
             _ => {
                 let (kind, extension) = if score.lily() { ("LilyPond", "ly") } else { ("Gregorian chant", "gabc") };
-                let options = FileDialogOptions { title: "Save score".into(), file_name: Some(score.name.clone()), ..Default::default() }
+                let options = FileDialogOptions { title: "Save score".into(), directory: self.last_dir(), file_name: Some(score.name.clone()), ..Default::default() }
                     .filter(kind, &[extension]);
                 tx.save_file(options, move |s: &mut State, result, tx| match result {
                     Ok(Some(path)) => s.write(tx, with_extension(path, extension), source.clone(), after.clone()),
@@ -324,6 +347,8 @@ impl State {
         if let Err(e) = self.engine.run("saved", json!([source])) {
             return self.toast(tx, format!("Could not save: {e}"));
         }
+        self.remember_dir(path.parent());
+        if self.folder.as_deref() == path.parent() { self.list_folder(); }
         if let Some(score) = self.score.as_mut() {
             score.name = file_name(&path);
             score.path = Some(path);
@@ -344,7 +369,7 @@ impl State {
         };
         let name = format!("{}.pdf", score.name.strip_suffix(".gabc").unwrap_or(&score.name));
         self.refresh(tx);
-        let options = FileDialogOptions { title: "Export to PDF".into(), file_name: Some(name), ..Default::default() }.filter("PDF", &["pdf"]);
+        let options = FileDialogOptions { title: "Export to PDF".into(), directory: self.last_dir(), file_name: Some(name), ..Default::default() }.filter("PDF", &["pdf"]);
         tx.save_file(options, move |s: &mut State, result, tx| match result {
             Ok(Some(path)) => {
                 let written = raster::pdf(&pages).and_then(|pdf| write_atomic(&with_extension(path, "pdf"), &pdf).map_err(|e| e.to_string()));
@@ -365,7 +390,7 @@ impl State {
         let include = score.path.as_ref().and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf);
         let name = format!("{}.pdf", score.name.strip_suffix(".ly").unwrap_or(&score.name));
         self.refresh(tx);
-        let options = FileDialogOptions { title: "Export to PDF".into(), file_name: Some(name), ..Default::default() }.filter("PDF", &["pdf"]);
+        let options = FileDialogOptions { title: "Export to PDF".into(), directory: self.last_dir(), file_name: Some(name), ..Default::default() }.filter("PDF", &["pdf"]);
         tx.save_file(options, move |s: &mut State, result, tx| match result {
             Ok(Some(path)) => {
                 s.toast(tx, "Printing with LilyPond…");
@@ -391,6 +416,9 @@ impl State {
         self.menu_open = false;
         match name {
             "open" => self.replace(tx, Then::Open),
+            // Picking a folder replaces nothing, so it never asks about unsaved changes.
+            "open-folder" => self.proceed(tx, Then::OpenFolder),
+            "close-folder" => self.close_folder(),
             "save" => self.save(tx, false, None),
             "save-as" => self.save(tx, true, None),
             "export-pdf" => self.export_pdf(tx),
@@ -406,6 +434,50 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    /// Where file dialogs start: the last folder used, if it's still there.
+    fn last_dir(&self) -> Option<PathBuf> {
+        self.prefs.get::<PathBuf>(LAST_DIR).filter(|d| d.is_dir())
+    }
+
+    fn remember_dir(&mut self, dir: Option<&Path>) {
+        let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) else { return };
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if self.prefs.get::<PathBuf>(LAST_DIR).as_ref() != Some(&dir) {
+            if let Err(e) = self.prefs.set(LAST_DIR, &dir) { eprintln!("neumes: {e}"); }
+        }
+    }
+
+    fn set_folder(&mut self, folder: PathBuf) {
+        if self.prefs.get::<PathBuf>(FOLDER).as_ref() != Some(&folder) {
+            if let Err(e) = self.prefs.set(FOLDER, &folder) { eprintln!("neumes: {e}"); }
+        }
+        self.folder = Some(folder);
+        self.list_folder();
+    }
+
+    /// Reads the open folder's scores, sorted by name.
+    fn list_folder(&mut self) {
+        let Some(folder) = &self.folder else { return };
+        let mut files: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten()
+            .map(|entry| entry.path())
+            .filter(|path| is_score(path) && path.is_file())
+            .collect();
+        files.sort_by_cached_key(|path| natural_key(&file_name(path)));
+        self.folder_files = files;
+    }
+
+    fn close_folder(&mut self) {
+        self.folder = None;
+        self.folder_files.clear();
+        if let Err(e) = self.prefs.remove(FOLDER) { eprintln!("neumes: {e}"); }
+    }
+
+    /// A click in the file bar opens that score, asking first about unsaved changes.
+    pub fn open_listed(&mut self, tx: &mut Tx, path: PathBuf) {
+        if self.score.as_ref().and_then(|s| s.path.as_ref()) == Some(&path) { return; }
+        self.replace(tx, Then::OpenPath(path));
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
@@ -506,6 +578,19 @@ fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| "chant.gabc".into(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Sorts names as people read them: "2" before "10", ignoring case.
+fn natural_key(name: &str) -> Vec<(u8, u128, String)> {
+    let mut key = Vec::new();
+    let mut chars = name.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        let digit = c.is_ascii_digit();
+        let mut part = String::new();
+        while let Some(&c) = chars.peek().filter(|c| c.is_ascii_digit() == digit) { part.push(c); chars.next(); }
+        key.push(if digit { (0, part.parse().unwrap_or(u128::MAX), part) } else { (1, 0, part.to_lowercase()) });
+    }
+    key
+}
+
 fn is_score(path: &Path) -> bool {
     path.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
@@ -580,7 +665,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ctrl {
         let action = match key.to_lowercase().as_str() {
-            "o" => Some("open"),
+            "o" => Some(if shift { "open-folder" } else { "open" }),
             "s" => Some(if shift { "save-as" } else { "save" }),
             "+" | "=" => Some("zoom-in"),
             "-" | "_" => Some("zoom-out"),
