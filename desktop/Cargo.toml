@@ -1,6 +1,6 @@
 [package]
 name = "neumes-desktop"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 description = "Neumes as a native desktop app, drawn with Rune"
