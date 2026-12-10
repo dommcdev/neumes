@@ -43,11 +43,7 @@ export interface ChordDocument {
   settle?(chord: Chord): void;
 }
 
-const PREFIX = '[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{';
-const GLYPH_PREFIX = PREFIX.replace('[nv:', '[gv:');
-const SUFFIX = '}\\csname gre@currenttextabovelines\\endcsname\\hss}]';
-/** `legacy`: an old long hook; a changed file gets the short form instead. */
-interface Annotation { offset: number; chord: Chord; tag: string; legacy: boolean }
+interface Annotation { offset: number; chord: Chord; tag: string }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function separator(source: string): RegExpExecArray {
@@ -114,18 +110,6 @@ export function validChord(text: string): boolean {
  */
 export function validChordText(text: string): boolean {
   return text.trim().length > 0 && text.length <= 40 && !/[\x00-\x1f\x7f[\]{}\\%$&_^~"]/.test(text);
-}
-
-function decode(content: string): Omit<Chord, 'note'> | undefined {
-  if (validChord(content)) return { text: content, dx: 0, dy: 0, autoX: 0, autoRaise: 0 };
-  const match = /^\\kern (-?[\d.]+)bp\\raise (-?[\d.]+)bp\\hbox\{\\raise (-?[\d.]+)bp\\hbox\{\\fontsize\{9bp\}\{11bp\}\\selectfont\\upshape\\bfseries ([\s\S]*)\}\}$/.exec(content);
-  if (!match) return;
-  const text = match[4].replaceAll('\\ensuremath{\\sharp}', '♯').replaceAll('\\ensuremath{\\flat}', '♭')
-    .replaceAll('\\char40 ', '(').replaceAll('\\char41 ', ')');
-  const numbers = match.slice(1, 4).map(Number);
-  // Neumes wrote this hook, so its text is whatever was typed.
-  if (!validChordText(text) || !numbers.every(Number.isFinite)) return;
-  return { text, dx: numbers[0], autoRaise: numbers[1], dy: numbers[2], autoX: 0 };
 }
 
 /** Chord hooks as Neumes writes them; `tex/neumes-chords.tex` defines the
@@ -260,12 +244,14 @@ export class ScoreDocument implements ChordDocument {
     this.headers = Object.fromEntries(headers.map(h => [h.name, h.value]));
     const notes = headers.find(h => h.name === NOTES_HEADER);
     this.sheetNotes = this.initialNotes = decodeNotes(notes?.value ?? '');
-    const removals: { start: number; end: number; chord: Omit<Chord, 'note'>; repeat: number; tag: string; before: boolean; legacy?: boolean; back?: number }[] = [];
+    // `back`: a Neumes hook, after its note. Otherwise above-line text someone
+    // else wrote (`<alt>`, `[alt:]`), before its note.
+    const removals: { start: number; end: number; chord: Omit<Chord, 'note'>; tag: string; back?: number }[] = [];
     let i = start;
     while (i < source.length) {
       if (source[i] === '%') { const n = source.indexOf('\n', i); i = n < 0 ? source.length : n + 1; continue; }
       if (source.startsWith('<v>', i)) { const n = source.indexOf('</v>', i); if (n < 0) throw new Error('Unclosed <v> tag.'); i = n + 4; continue; }
-      let end: number, content: string | undefined, before = true, repeat = 0, autoX = 0;
+      let end: number, content: string | undefined;
       if (source.startsWith('<alt>', i)) {
         const n = source.indexOf('</alt>', i); if (n < 0) throw new Error('Unclosed <alt> tag.');
         end = n + 6; content = source.slice(i + 5, n);
@@ -273,23 +259,10 @@ export class ScoreDocument implements ChordDocument {
         end = bracketEnd(source, i);
         const tag = source.slice(i, end);
         const hook = decodeHook(tag);
-        if (hook) { removals.push({ start: i, end, chord: hook.chord, repeat: 0, back: hook.back, tag, before: false }); i = end; continue; }
+        if (hook) { removals.push({ start: i, end, chord: hook.chord, back: hook.back, tag }); i = end; continue; }
         if (tag.startsWith('[alt:')) content = tag.slice(5, -1);
-        else if (tag.startsWith('[gv:\\GreSetTextAboveLines{')) content = tag.slice('[gv:\\GreSetTextAboveLines{'.length, -2);
-        else if ((tag.startsWith(PREFIX) || tag.startsWith(GLYPH_PREFIX)) && tag.endsWith(SUFFIX)) {
-          before = false; content = tag.slice(PREFIX.length, -SUFFIX.length);
-          const marker = /^\\csname neumes@(\d+)@(-?[\d.]+)\\endcsname/.exec(content);
-          if (marker) { repeat = Number(marker[1]); autoX = Number(marker[2]); content = content.slice(marker[0].length); }
-        }
       } else { i++; continue; }
-      const chord = content === undefined ? undefined : decode(content);
-      if (chord) {
-        chord.autoX = autoX;
-        // Subtracting fractional layout offsets can introduce floating-point noise.
-        chord.dx = Number((chord.dx - autoX).toPrecision(15));
-        // Neumes' old long hooks are the ones placed after their note.
-        removals.push({ start: i, end, chord, repeat, tag: source.slice(i, end), before, legacy: !before });
-      }
+      if (content !== undefined && validChord(content)) removals.push({ start: i, end, chord: { text: content, dx: 0, dy: 0, autoX: 0, autoRaise: 0 }, tag: source.slice(i, end) });
       i = end;
     }
     // Like chords, the notes are not music: editing them never changes it.
@@ -303,17 +276,13 @@ export class ScoreDocument implements ChordDocument {
     this.music = music + source.slice(previous);
     this.notes = extractNotes(this.music);
     for (const { offset, removal } of pending) {
-      let target: Note | undefined;
-      // A short hook belongs to the note `back` notes before the one it follows.
-      if (removal.back !== undefined) target = this.notes[(this.notes.filter(n => n.rootOffset < offset).at(-1)?.index ?? -1) - removal.back];
-      else {
-        const base = removal.before ? this.notes.find(n => n.offset >= offset) : this.notes.filter(n => n.rootOffset < offset && n.repeat === 0).at(-1);
-        target = base && this.notes.find(n => n.rootOffset === base.rootOffset && n.repeat === removal.repeat);
-      }
+      // A hook belongs to the note `back` notes before the one it follows.
+      const target = removal.back === undefined ? this.notes.find(n => n.offset >= offset)
+        : this.notes[(this.notes.filter(n => n.rootOffset < offset).at(-1)?.index ?? -1) - removal.back];
       if (!target) throw new Error('A chord annotation has no valid note target.');
       if (this.chords.some(c => c.note === target.id)) throw new Error(`Multiple annotations on ${target.id}.`);
       const chord = { note: target.id, ...removal.chord };
-      this.chords.push(chord); this.annotations.push({ offset, chord: { ...chord }, tag: removal.tag, legacy: !!removal.legacy });
+      this.chords.push(chord); this.annotations.push({ offset, chord: { ...chord }, tag: removal.tag });
     }
     this.initial = this.chords.map(c => ({ ...c }));
   }
@@ -350,7 +319,7 @@ export class ScoreDocument implements ChordDocument {
     if (!this.dirty) return this.original;
     const insertions = this.chords.filter(c => c.text).map(chord => {
       const note = this.note(chord.note);
-      const unchanged = this.annotations.find(a => !a.legacy && same(a.chord, chord));
+      const unchanged = this.annotations.find(a => same(a.chord, chord));
       const { anchor, glyph } = chordAnchor(this.notes, note);
       return { offset: unchanged?.offset ?? anchor.insertion, text: unchanged?.tag ?? encode(chord, note, anchor, glyph), index: note.index };
     });

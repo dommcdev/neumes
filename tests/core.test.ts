@@ -96,21 +96,6 @@ describe('lossless individual-note document', () => {
     expect(reload.chords.map(c => [c.note, c.text, c.dx, c.dy])).toEqual(doc.chords.map(c => [c.note, c.text, 0, 0]));
     expect(reload.dirty).toBe(false);
   });
-  test('the old long hooks still open, and keep their manual offsets', () => {
-    const source = 'name:T;\n%%\n(c4) A(g[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{\\csname neumes@0@-4.5\\endcsname\\kern -3.5bp\\raise 0bp\\hbox{\\raise 2bp\\hbox{\\fontsize{9bp}{11bp}\\selectfont\\upshape\\bfseries F\\ensuremath{\\sharp}}}}\\csname gre@currenttextabovelines\\endcsname\\hss}]h) (::)\n';
-    const doc = new ScoreDocument(source);
-    expect(doc.chords[0]).toEqual({ note: 'n1', text: 'F♯', dx: 1, dy: 2, autoRaise: 0, autoX: -4.5 });
-    expect(doc.serialize()).toBe(source);
-    // Any other change rewrites them too.
-    doc.setChord('n2', 'C');
-    expect(doc.serialize()).toBe('name:T;\n%%\n(c4) A(g[nv:\\CA{-3.5}{2}{F♯}]h[nv:\\C{C}]) (::)\n');
-  });
-  test('legacy ChantEdit format is recognized without rewriting', () => {
-    const source = 'name:T;\n%%\n(c4) A(g[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{\\kern -1bp\\raise 12.6bp\\hbox{\\raise 2bp\\hbox{\\fontsize{9bp}{11bp}\\selectfont\\upshape\\bfseries G}}}\\csname gre@currenttextabovelines\\endcsname\\hss}]h) (::)\n';
-    const doc = new ScoreDocument(source);
-    expect(doc.chords[0]).toEqual({ note: 'n1', text: 'G', dx: -1, dy: 2, autoRaise: 12.6, autoX: 0 });
-    expect(doc.serialize()).toBe(source);
-  });
   test('invalid note IDs and chord injection are rejected', () => {
     const doc = new ScoreDocument(SOURCE);
     expect(() => doc.setChord('n999', 'C')).toThrow('Unknown note');

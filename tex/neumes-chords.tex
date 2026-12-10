@@ -16,3 +16,7 @@
 % Which note the chord belongs to; only Neumes reads it.
 \newcommand\CB[1]{}
 \makeatother
+% Accidentals in chords (and elsewhere) print as the music signs.
+\begingroup\catcode`\♯=\active\catcode`\♭=\active
+\gdef♯{\ensuremath{\sharp}}\gdef♭{\ensuremath{\flat}}\endgroup
+\catcode`\♯=\active\catcode`\♭=\active
