@@ -1,4 +1,4 @@
-import { bodyStart, ScoreDocument, type ChordDocument } from './document.ts';
+import { bodyStart, chordAnchor, ScoreDocument, type ChordDocument } from './document.ts';
 import { ENGRAVING, FONT, INITIAL_FONT, CHORD_FONT } from './engraving.ts';
 export { FONT, CHORD_FONT } from './engraving.ts';
 
@@ -190,6 +190,11 @@ export function renderScore(doc: ScoreDocument, e: Exsurge, measure: TextMeasure
   const missing = doc.notes.filter(n => !found.has(n.id));
   if (missing.length) throw new Error(`Exsurge cannot map these individual notes: ${missing.map(n => n.id).join(', ')}. This notation is not yet supported.`);
   positions.sort((a, b) => a.index - b.index);
+  // A chord hooked on the next note is measured from that note's glyph.
+  for (const p of positions) {
+    const { anchor, glyph } = chordAnchor(doc.notes, doc.notes[p.index]);
+    if (!glyph && anchor.index !== p.index) p.glyphX = positions[anchor.index].x;
+  }
   return { staves, positions, width };
 }
 
@@ -219,20 +224,33 @@ export function layoutChords(doc: ChordDocument, preview: Preview, measure: Text
     const width = Math.max(metrics.width, 2);
     const ascent = Math.max(metrics.actualBoundingBoxAscent || 7, 5);
     const descent = Math.max(metrics.actualBoundingBoxDescent || 2, 2);
+    // Where TeX puts a chord with no offsets (tex/neumes-chords.tex).
+    const base = pos.glyphX + (ENGRAVING.punctumWidth - width) / 2;
+    // A saved chord stays where the file has it: what layout would do now is
+    // its automatic part, and the rest was moved by hand.
+    const saved = recalculate && chord.saved ? { x: chord.dx, y: chord.dy } : undefined;
+    if (saved) chord.dx = chord.dy = 0;
     // Keep a human's manually positioned chords free from automatic repacking.
     if (recalculate) {
       if (packGroups) {
         const previous = previousByGroup.get(`${pos.staff}:${pos.group}`);
         const centeredX = pos.x + (pos.noteWidth - width) / 2;
         const packedX = previous ? Math.max(centeredX, previous.x + previous.width + 4 - chord.dx) : centeredX;
-        chord.autoX = Math.round((packedX - pos.glyphX) * 1e6) / 1e6;
+        chord.autoX = Math.round((packedX - base) * 1e6) / 1e6;
       }
       chord.autoRaise = 0;
     }
-    let x = pos.glyphX + chord.autoX + chord.dx;
+    // Files round offsets to 0.01bp; that rounding is not a manual move.
+    const manual = (n: number) => Math.abs(n) < .0051 ? 0 : Math.round(n * 1e6) / 1e6;
+    if (saved) chord.dx = manual(saved.x - chord.autoX);
+    const x = base + chord.autoX + chord.dx;
     if (recalculate) {
       const baseline = () => pos.y - chord.dy - chord.autoRaise;
       while (placed.some(p => p.staff === pos.staff && x < p.x + p.width + 3 && x + width + 3 > p.x && baseline() - ascent < p.bottom + 3 && baseline() + descent + 3 > p.top)) chord.autoRaise += 11;
+    }
+    if (saved) {
+      chord.dy = manual(saved.y - chord.autoRaise);
+      delete chord.saved; doc.settle?.(chord);
     }
     const baseline = pos.y - chord.dy - chord.autoRaise;
     const item = { note: chord.note, staff: pos.staff, x, baseline, width, top: baseline - ascent, bottom: baseline + descent };

@@ -20,6 +20,9 @@ export interface Chord {
   dy: number;
   autoX: number;
   autoRaise: number;
+  /** `dx`/`dy` are offsets read from a `\CA` hook: automatic and manual
+   * together. Layout splits them, and the score keeps the split as unedited. */
+  saved?: boolean;
 }
 
 /** What the editor and chord layout need from a score: GABC or LilyPond. */
@@ -36,12 +39,15 @@ export interface ChordDocument {
   setChord(id: string, text: string): void;
   removeChord(id: string): void;
   serialize(): string;
+  /** Layout has split a saved chord's offsets; this is not an edit. */
+  settle?(chord: Chord): void;
 }
 
 const PREFIX = '[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{';
 const GLYPH_PREFIX = PREFIX.replace('[nv:', '[gv:');
 const SUFFIX = '}\\csname gre@currenttextabovelines\\endcsname\\hss}]';
-interface Annotation { offset: number; chord: Chord; tag: string }
+/** `legacy`: an old long hook; a changed file gets the short form instead. */
+interface Annotation { offset: number; chord: Chord; tag: string; legacy: boolean }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function separator(source: string): RegExpExecArray {
@@ -122,19 +128,45 @@ function decode(content: string): Omit<Chord, 'note'> | undefined {
   return { text, dx: numbers[0], autoRaise: numbers[1], dy: numbers[2], autoX: 0 };
 }
 
-function encode(chord: Chord, note: Note): string {
+/** Chord hooks as Neumes writes them; `tex/neumes-chords.tex` defines the
+ * macros. Offsets are bp from a chord centered on a punctum at the start of
+ * the note's glyph (rightward, upward).
+ */
+const CHORD_HOOK = /^\[[ng]v:(?:\\CB\{(\d+)\})?\\(?:C\{([^{}]*)\}|CA\{(-?[\d.]+)\}\{(-?[\d.]+)\}\{([^{}]*)\})\]$/;
+const bp = (n: number) => String(Math.round(n * 100) / 100 || 0);
+const repeated = (note: Note) => /^[a-mA-M][sv]{2}/.test(note.gabc);
+
+/** The note whose hook carries a chord, which is not always the chord's own
+ * note. `glyph`: a glyph-level hook (`gv`) instead of a note-level one (`nv`).
+ */
+export function chordAnchor(notes: readonly Note[], note: Note): { anchor: Note; glyph: boolean } {
+  if (!repeated(note)) return { anchor: note, glyph: false };
+  // Gregorio drops note hooks on repeated notes (hsss, hvv); a glyph hook
+  // survives, but moves the notes when another note follows directly
+  // (ivvHG). The next note's own hook moves nothing.
+  const last = notes.filter(n => n.rootOffset === note.rootOffset).at(-1)!;
+  const next = notes[last.index + 1];
+  if (next && next.rootOffset === note.insertion && !repeated(next)) return { anchor: next, glyph: false };
+  return { anchor: last, glyph: true };
+}
+
+function decodeHook(tag: string): { chord: Omit<Chord, 'note'>; back: number } | undefined {
+  const match = CHORD_HOOK.exec(tag);
+  if (!match) return;
+  const text = (match[2] ?? match[5]).replaceAll('\\char40 ', '(').replaceAll('\\char41 ', ')');
+  const x = Number(match[3] ?? 0), y = Number(match[4] ?? 0);
+  if (!validChordText(text) || ![x, y].every(Number.isFinite)) return;
+  return { chord: { text, dx: x, dy: y, autoX: 0, autoRaise: 0, saved: true }, back: Number(match[1] ?? 0) };
+}
+
+function encode(chord: Chord, note: Note, anchor: Note, glyph: boolean): string {
   if (!validChordText(chord.text)) throw new Error(`Unsupported chord: ${chord.text}`);
   if (![chord.dx, chord.dy, chord.autoX, chord.autoRaise].every(Number.isFinite)) throw new Error('Offsets must be finite.');
   // Gregorio ends the note group at a literal parenthesis, even inside [nv:…].
-  const text = chord.text.replace(/[♯#]/g, '\\ensuremath{\\sharp}').replaceAll('♭', '\\ensuremath{\\flat}')
-    .replaceAll('(', '\\char40 ').replaceAll(')', '\\char41 ');
-  // An undefined csname is TeX's harmless \relax. It carries repeat-target and
-  // automatic-horizontal metadata without adding glyphs, spacing, or a preamble.
-  const marker = `\\csname neumes@${note.repeat}@${chord.autoX}\\endcsname`;
-  // Gregorio discards nv hooks while expanding hsss / hvv. A zero-width
-  // glyph-level hook survives that expansion without changing the glyphs.
-  const prefix = /^[a-mA-M][sv]{2}/.test(note.gabc) ? GLYPH_PREFIX : PREFIX;
-  return `${prefix}${marker}\\kern ${chord.dx + chord.autoX}bp\\raise ${chord.autoRaise}bp\\hbox{\\raise ${chord.dy}bp\\hbox{\\fontsize{9bp}{11bp}\\selectfont\\upshape\\bfseries ${text}}}${SUFFIX}`;
+  const text = chord.text.replaceAll('#', '♯').replaceAll('(', '\\char40 ').replaceAll(')', '\\char41 ');
+  const x = bp(chord.dx + chord.autoX), y = bp(chord.dy + chord.autoRaise);
+  const back = anchor.index - note.index;
+  return `[${glyph ? 'gv' : 'nv'}:${back ? `\\CB{${back}}` : ''}${x === '0' && y === '0' ? `\\C{${text}}` : `\\CA{${x}}{${y}}{${text}}`}]`;
 }
 
 function plainLyric(raw: string): string {
@@ -228,7 +260,7 @@ export class ScoreDocument implements ChordDocument {
     this.headers = Object.fromEntries(headers.map(h => [h.name, h.value]));
     const notes = headers.find(h => h.name === NOTES_HEADER);
     this.sheetNotes = this.initialNotes = decodeNotes(notes?.value ?? '');
-    const removals: { start: number; end: number; chord: Omit<Chord, 'note'>; repeat: number; tag: string; before: boolean }[] = [];
+    const removals: { start: number; end: number; chord: Omit<Chord, 'note'>; repeat: number; tag: string; before: boolean; legacy?: boolean; back?: number }[] = [];
     let i = start;
     while (i < source.length) {
       if (source[i] === '%') { const n = source.indexOf('\n', i); i = n < 0 ? source.length : n + 1; continue; }
@@ -240,6 +272,8 @@ export class ScoreDocument implements ChordDocument {
       } else if (source[i] === '[') {
         end = bracketEnd(source, i);
         const tag = source.slice(i, end);
+        const hook = decodeHook(tag);
+        if (hook) { removals.push({ start: i, end, chord: hook.chord, repeat: 0, back: hook.back, tag, before: false }); i = end; continue; }
         if (tag.startsWith('[alt:')) content = tag.slice(5, -1);
         else if (tag.startsWith('[gv:\\GreSetTextAboveLines{')) content = tag.slice('[gv:\\GreSetTextAboveLines{'.length, -2);
         else if ((tag.startsWith(PREFIX) || tag.startsWith(GLYPH_PREFIX)) && tag.endsWith(SUFFIX)) {
@@ -253,7 +287,8 @@ export class ScoreDocument implements ChordDocument {
         chord.autoX = autoX;
         // Subtracting fractional layout offsets can introduce floating-point noise.
         chord.dx = Number((chord.dx - autoX).toPrecision(15));
-        removals.push({ start: i, end, chord, repeat, tag: source.slice(i, end), before });
+        // Neumes' old long hooks are the ones placed after their note.
+        removals.push({ start: i, end, chord, repeat, tag: source.slice(i, end), before, legacy: !before });
       }
       i = end;
     }
@@ -268,12 +303,17 @@ export class ScoreDocument implements ChordDocument {
     this.music = music + source.slice(previous);
     this.notes = extractNotes(this.music);
     for (const { offset, removal } of pending) {
-      const base = removal.before ? this.notes.find(n => n.offset >= offset) : this.notes.filter(n => n.rootOffset < offset && n.repeat === 0).at(-1);
-      const target = base && this.notes.find(n => n.rootOffset === base.rootOffset && n.repeat === removal.repeat);
+      let target: Note | undefined;
+      // A short hook belongs to the note `back` notes before the one it follows.
+      if (removal.back !== undefined) target = this.notes[(this.notes.filter(n => n.rootOffset < offset).at(-1)?.index ?? -1) - removal.back];
+      else {
+        const base = removal.before ? this.notes.find(n => n.offset >= offset) : this.notes.filter(n => n.rootOffset < offset && n.repeat === 0).at(-1);
+        target = base && this.notes.find(n => n.rootOffset === base.rootOffset && n.repeat === removal.repeat);
+      }
       if (!target) throw new Error('A chord annotation has no valid note target.');
       if (this.chords.some(c => c.note === target.id)) throw new Error(`Multiple annotations on ${target.id}.`);
       const chord = { note: target.id, ...removal.chord };
-      this.chords.push(chord); this.annotations.push({ offset, chord: { ...chord }, tag: removal.tag });
+      this.chords.push(chord); this.annotations.push({ offset, chord: { ...chord }, tag: removal.tag, legacy: !!removal.legacy });
     }
     this.initial = this.chords.map(c => ({ ...c }));
   }
@@ -293,17 +333,26 @@ export class ScoreDocument implements ChordDocument {
   setChord(id: string, text: string): void {
     this.note(id);
     if (!validChordText(text)) throw new Error(`Unsupported chord: ${text}`);
+    // Saved as ♯ (TeX can't take #), so it is ♯ from the start.
+    text = text.replaceAll('#', '♯');
     const existing = this.chords.find(c => c.note === id);
     if (existing) existing.text = text;
     else this.chords.push({ note: id, text, dx: 0, dy: 0, autoX: 0, autoRaise: 0 });
   }
   removeChord(id: string): void { this.note(id); this.chords = this.chords.filter(c => c.note !== id); }
+  settle(chord: Chord): void {
+    const { dx, dy, autoX, autoRaise } = chord;
+    for (const c of [...this.initial, ...this.annotations.map(a => a.chord)]) {
+      if (c.note === chord.note && c.saved) { Object.assign(c, { dx, dy, autoX, autoRaise }); delete c.saved; }
+    }
+  }
   serialize(): string {
     if (!this.dirty) return this.original;
     const insertions = this.chords.filter(c => c.text).map(chord => {
       const note = this.note(chord.note);
-      const unchanged = this.annotations.find(a => same(a.chord, chord));
-      return { offset: unchanged?.offset ?? note.insertion, text: unchanged?.tag ?? encode(chord, note), index: note.index };
+      const unchanged = this.annotations.find(a => !a.legacy && same(a.chord, chord));
+      const { anchor, glyph } = chordAnchor(this.notes, note);
+      return { offset: unchanged?.offset ?? anchor.insertion, text: unchanged?.tag ?? encode(chord, note, anchor, glyph), index: note.index };
     });
     const notes = this.sheetNotes === this.initialNotes ? this.notesHeader?.tag ?? '' : encodeNotes(this.sheetNotes, /\r\n/.test(this.original) ? '\r\n' : '\n');
     // New notes go last among the headers.

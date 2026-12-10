@@ -1,0 +1,18 @@
+% Chords written by Neumes. Load this in the preamble of the document that
+% typesets the scores (\input{neumes-chords}, or paste it in). After a note:
+%   [nv:\C{F}]          Chord: centered on a punctum at the start of the glyph
+%   [nv:\CA{x}{y}{F}]   Chord At: moved x bp right and y bp up from there
+%   [nv:\CB{2}\C{F}]    Chord Before: belongs to the note 2 notes earlier
+%                       (repeated notes, hvv/hsss, can't always carry hooks)
+% Each chord is a zero-width box, so it never moves the notes.
+\makeatletter
+\newcommand\ChordFont{\fontsize{9bp}{11bp}\selectfont\upshape\bfseries}
+\newcommand\CA[3]{%
+  \hbox to0pt{\kern-\gre@dimen@lastglyphwidth\relax
+    \GreSetTextAboveLines{\setbox0\hbox{\ChordFont#3}%
+      \kern\dimexpr(6.561089bp-\wd0)/2+#1bp\relax\raise#2bp\box0}%
+    \gre@currenttextabovelines\hss}}
+\newcommand\C[1]{\CA{0}{0}{#1}}
+% Which note the chord belongs to; only Neumes reads it.
+\newcommand\CB[1]{}
+\makeatother

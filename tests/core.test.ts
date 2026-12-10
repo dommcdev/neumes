@@ -31,7 +31,9 @@ describe('lossless individual-note document', () => {
     const reload = new ScoreDocument(saved);
     expect(reload.music).toBe(doc.music);
     expect(reload.notes).toEqual(doc.notes);
+    layoutChords(reload, preview, measure);
     expect(reload.chords).toEqual(doc.chords);
+    expect(reload.dirty).toBe(false);
     expect(reload.serialize()).toBe(saved);
     expect(revision(reload)).toBe(revision(doc));
     expect(renderScore(reload, exsurge, measure).positions).toEqual(preview.positions);
@@ -53,12 +55,55 @@ describe('lossless individual-note document', () => {
     expect(new ScoreDocument(saved).music).toBe(doc.music);
     expect(new ScoreDocument(saved).chords[1].note).toBe('n2');
   });
-  test('manual and automatic offsets remain distinct after save/reopen', () => {
-    const doc = new ScoreDocument(SOURCE);
-    Object.assign(doc.chords[0], { dx: -1.25, dy: 2.5, autoRaise: 18, autoX: 12.5 });
-    const reload = new ScoreDocument(doc.serialize());
-    expect(reload.chords).toEqual(doc.chords);
+  test('chords are short macro hooks; manual offsets survive save/reopen', () => {
+    const { doc, preview, measure } = create();
+    doc.setChord('n2', 'F#m'); doc.setChord('n5', '(Em)');
+    layoutChords(doc, preview, measure);
+    Object.assign(doc.chords[0], { dx: -1.25, dy: 2.5 });
+    layoutChords(doc, preview, measure);
+    const saved = doc.serialize();
+    expect(saved).toContain('[nv:\\CA{');
+    expect(saved).toContain('}{2.5}{C}]');
+    expect(saved).toContain('F♯m}]');
+    expect(saved).toContain('[gv:\\CB{1}\\CA{');
+    expect(saved).toContain('{\\char40 Em\\char41 }]');
+    const reload = new ScoreDocument(saved);
     expect(reload.music).toBe(doc.music);
+    layoutChords(reload, preview, measure);
+    expect(reload.chords.map(c => [c.note, c.text, c.dx, c.dy])).toEqual([['n1', 'C', -1.25, 2.5], ['n2', 'F♯m', 0, 0], ['n5', '(Em)', 0, 0]]);
+    expect(reload.dirty).toBe(false);
+    expect(reload.serialize()).toBe(saved);
+    // A chord centered on the first note of its glyph needs no offsets.
+    const plain = create('name:T;\n%%\n(c4) A(g) (::)\n');
+    plain.doc.setChord('n1', 'Am');
+    layoutChords(plain.doc, plain.preview, plain.measure);
+    expect(plain.doc.serialize()).toBe('name:T;\n%%\n(c4) A(g[nv:\\C{Am}]) (::)\n');
+  });
+  test('repeated notes followed directly by a note hook their chords on that note', () => {
+    const { doc, preview, measure } = create('name:T;\n%%\n(c4) A(gigivvHGhg) B(hsss/g) (::)\n');
+    doc.notes.forEach((n, i) => doc.setChord(n.id, `C${i}`));
+    layoutChords(doc, preview, measure);
+    const saved = doc.serialize();
+    // ivv is followed by H: its chords ride on H's note hook, never a glyph hook.
+    // ivv is two notes (n4, n5); H is n6.
+    expect(saved).toMatch(/ivvH\[nv:\\CB\{2\}[^\]]*C3\}\]\[nv:\\CB\{1\}[^\]]*C4\}\]\[nv:\\CA?(\{[^\]]*)?\{C5\}\]G/);
+    expect(saved).not.toContain('ivv[');
+    // hsss followed by a separator keeps its glyph hook.
+    expect(saved).toContain('hsss[gv:\\CB{2}');
+    const reload = new ScoreDocument(saved);
+    expect(reload.music).toBe(doc.music);
+    layoutChords(reload, renderScore(reload, exsurge, measure), measure);
+    expect(reload.chords.map(c => [c.note, c.text, c.dx, c.dy])).toEqual(doc.chords.map(c => [c.note, c.text, 0, 0]));
+    expect(reload.dirty).toBe(false);
+  });
+  test('the old long hooks still open, and keep their manual offsets', () => {
+    const source = 'name:T;\n%%\n(c4) A(g[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{\\csname neumes@0@-4.5\\endcsname\\kern -3.5bp\\raise 0bp\\hbox{\\raise 2bp\\hbox{\\fontsize{9bp}{11bp}\\selectfont\\upshape\\bfseries F\\ensuremath{\\sharp}}}}\\csname gre@currenttextabovelines\\endcsname\\hss}]h) (::)\n';
+    const doc = new ScoreDocument(source);
+    expect(doc.chords[0]).toEqual({ note: 'n1', text: 'F♯', dx: 1, dy: 2, autoRaise: 0, autoX: -4.5 });
+    expect(doc.serialize()).toBe(source);
+    // Any other change rewrites them too.
+    doc.setChord('n2', 'C');
+    expect(doc.serialize()).toBe('name:T;\n%%\n(c4) A(g[nv:\\CA{-3.5}{2}{F♯}]h[nv:\\C{C}]) (::)\n');
   });
   test('legacy ChantEdit format is recognized without rewriting', () => {
     const source = 'name:T;\n%%\n(c4) A(g[nv:\\hbox to0pt{\\kern-\\csname gre@dimen@lastglyphwidth\\endcsname\\GreSetTextAboveLines{\\kern -1bp\\raise 12.6bp\\hbox{\\raise 2bp\\hbox{\\fontsize{9bp}{11bp}\\selectfont\\upshape\\bfseries G}}}\\csname gre@currenttextabovelines\\endcsname\\hss}]h) (::)\n';
@@ -133,8 +178,7 @@ describe('Exsurge geometry and shared editing', () => {
     expect(after.x - before.x).toBe(6);
     expect(before.baseline - after.baseline).toBe(4);
     const exported = doc.serialize();
-    expect(exported).toContain(`\\kern ${doc.chords[0].autoX + 6}bp`);
-    expect(exported).toContain('\\raise 4bp');
+    expect(exported).toContain(`\\CA{${Math.round((doc.chords[0].autoX + 6) * 100) / 100}}{4}{Dm}`);
     expect(scoreSvg(doc, preview, [after])).toContain('font-size="9" font-weight="bold">Dm</text>');
     expect(new ScoreDocument(exported).music).toBe(source);
   });
@@ -189,7 +233,7 @@ describe('Exsurge geometry and shared editing', () => {
       const pos = preview.positions[0];
       expect(placed.x + placed.width / 2).toBeCloseTo(pos.x + pos.noteWidth / 2, 5);
       const reloaded = new ScoreDocument(doc.serialize());
-      expect(layoutChords(reloaded, preview, measure, false)[0].x).toBeCloseTo(placed.x, 5);
+      expect(layoutChords(reloaded, preview, measure, false)[0].x).toBeCloseTo(placed.x, 2);
       doc.chords[0].dx = 4;
       expect(layoutChords(doc, preview, measure)[0].x).toBeCloseTo(placed.x + 4, 5);
     }

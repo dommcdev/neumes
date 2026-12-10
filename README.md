@@ -1,121 +1,119 @@
 # Neumes
 
-Neumes adds guitar chords to Gregorian chant scores. Use the browser editor or
-the command-line interface (CLI) to edit `.gabc` files. The desktop app and the
-CLI also edit LilyPond (`.ly`) scores.
+Neumes adds guitar chords to Gregorian chant. Open a chant score, click a
+note, and type a chord; it appears above that note, ready to print. Scores are
+[GABC](https://gregorio-project.github.io/gabc/) files, the plain-text format
+that the [Gregorio](https://gregorio-project.github.io/) chant engraver reads.
+The desktop app also edits [LilyPond](https://lilypond.org/) (`.ly`) scores,
+such as hymns.
 
-## Install the desktop app
+Neumes only adds and removes chords. It never rewrites the music, lyrics or
+anything else in the file, so a score you open and save unchanged stays exactly
+the same, byte for byte.
 
-On Linux (x86_64), install or update the latest release into `~/.local`, with a
-menu entry, an icon and file associations for `.gabc` and `.ly`:
+## Install
+
+**In the browser:** open [neumes.dommcdev.net](https://neumes.dommcdev.net) in
+Chrome, Edge or another Chromium browser on a computer. Nothing is installed or
+uploaded; scores stay on your computer. Other browsers can't open and save local
+files from a web page.
+
+**Desktop app (Linux x86_64):** install or update the latest release into
+`~/.local`, with a menu entry, an icon and file associations for `.gabc` and
+`.ly`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dommcdev/neumes/main/install.sh | bash
 ```
 
-To remove it, run `curl -fsSL https://raw.githubusercontent.com/dommcdev/neumes/main/install.sh | bash -s -- --uninstall`.
+To remove it, add `-s -- --uninstall` after `bash`. On other systems, build it
+from source (see [Developing](#developing)). LilyPond scores need
+[LilyPond](https://lilypond.org/download.html) installed.
 
-## Install and use the CLI
+**Command line:** needs [Bun](https://bun.sh/) and a copy of this repository.
+Run `bun install` in it, then `bun run cli --help`.
 
-In the project directory, install the dependencies:
+## Features
+
+- **A chord on any note.** Every note can have its own chord, including notes
+  in the middle of a neume and each note of a repeated group such as a
+  tristropha. Chords can be any text: `Am7`, `G/B`, `N.C.` or `Capo 2`.
+  Typing `b` after a root or a number gives ♭ (`Bb7` → `B♭7`), and `#` gives ♯.
+- **Automatic placement.** Chords are centered over their notes, sit side by
+  side within a neume, and move up when they would collide. Drag a chord, or
+  use Shift and the arrow keys, to place it by hand; Ctrl+R puts it back.
+- **Keyboard first.** Type to add a chord, then Tab or the arrow keys to go to
+  the next note. Undo and redo cover every change. Press F1 for every shortcut.
+- **Notes after the score.** A field below the score holds a capo, the verses
+  to sing, or other notes, and prints after the music.
+- **Print to PDF.** Export the score with its chords as a PDF.
+- **Work through a folder.** The desktop app can open a folder and list its
+  scores, so you can move between the chants of a Mass.
+- **Never loses work.** Unsaved changes are kept as a draft until you save,
+  and Neumes asks before saving over a file that another program changed.
+- **Command line.** `bun run cli` lists a score's notes and adds or removes
+  chords, with JSON output for scripts.
+
+### Printing with Gregorio
+
+Neumes saves each chord after its note as a short TeX command, such as
+`[nv:\C{Am}]`. Gregorio passes it through unchanged, and the document that
+prints the score defines what it means: add
+[`tex/neumes-chords.tex`](tex/neumes-chords.tex) to its preamble (copy it, or
+`\input{neumes-chords}`). Without it, LuaLaTeX stops at the undefined `\C`.
+Chords take up no width, so they never change the spacing of the notes.
+
+## Developing
+
+Use [Bun](https://bun.sh/), not npm, for dependencies and scripts:
 
 ```sh
 bun install
+bun run dev          # browser app at http://localhost:5173
+bun run test         # core, CLI and LilyPond tests
+bun run build        # type-check and build the static site into dist/
+bun run desktop      # build and open the desktop app (needs Rust)
 ```
 
-List the notes. Use a note ID to add or remove a chord:
+What to know:
+
+- **One core, three apps.** `src/core/` holds all the editing logic: reading
+  and saving GABC (`document.ts`) and LilyPond (`lilypond.ts`), the preview
+  and chord layout (`render.ts`), and editing and keys (`editor.ts`,
+  `keys.ts`). The browser app (`src/main.ts`), the CLI (`src/cli.ts`) and the
+  desktop app share it. The desktop app (`desktop/`, Rust and
+  [Rune](https://github.com/anomalyco/rune)) bundles `src/desktop/engine.ts`
+  with Bun at build time and runs it in QuickJS. Put new logic in `src/core/`,
+  not in a UI.
+- **Never rewrite the score.** Edits insert or remove chord text only. Opening
+  and saving an unchanged file must give identical bytes, and chords must never
+  move notes (no added spacing).
+- **Notes are the targets.** Chords attach to single notes, including each
+  note that `hvv` or `hsss` stands for; neumes are only context.
+- **The preview is not Gregorio.** GABC scores are drawn by
+  [Exsurge](https://github.com/frmatthew/exsurge) (`public/vendor/`), set up
+  to match Gregorio's sizes (`src/core/engraving.ts`), and chords are placed
+  with the same rule that `tex/neumes-chords.tex` uses in TeX. Keep the two in
+  step: the punctum width in that file is `ENGRAVING.punctumWidth`.
+- **LilyPond runs only at open and export.** Neumes reads note positions from
+  LilyPond's point-and-click SVG and draws chords over it while you type.
+  Read nothing in a `.ly` file beyond chords, the notes block and note tokens.
+- **Local first.** The browser app is a static site: no uploads, analytics,
+  remote fonts or servers.
+
+More tests:
 
 ```sh
-bun run cli inspect score.gabc --json
-bun run cli set-chord score.gabc --note n12 --chord Am
-bun run cli remove-chord score.gabc --note n12
+bun run test:browser   # Playwright; or set PLAYWRIGHT_CHROMIUM_EXECUTABLE
+bun run test:desktop   # Rust tests for the desktop app
+bun run test:gregorio  # real Gregorio in Docker (NEUMES_TEX_IMAGE picks the image)
 ```
 
-Chord commands save changes to the file. A chord can be any text, not only a
-chord symbol; typing `b` after a root or a number gives ♭ (`Bb7b9` → `B♭7♭9`).
-`set-notes --text "Capo 2"` sets the notes printed after the score. The same
-commands work on `.ly` files when LilyPond is installed. For more commands, use:
-
-```sh
-bun run cli --help
-```
-
-## Notes after the score
-
-Below the score is a field for notes, such as a capo or the verses to sing.
-Each line you type is a line of the notes, and a blank line stays blank. They
-print right after the score. In GABC they are the `sheet-notes` header (lines
-after the first start with a space, which TeX skips); in LilyPond they are a
-`\markup` after the last `\score`, marked `neumes-notes`. Like chords, adding
-and removing notes leaves the rest of the file as it was.
-
-## Desktop app
-
-`desktop/` is a native version of the editor, drawn with
-[Rune](https://github.com/anomalyco/rune). It runs the same `src/core` code as
-the website (bundled by Bun and run in QuickJS), so scores open, edit and save
-identically. It needs Rust and Bun to build:
-
-```sh
-bun run desktop                 # build and open the app
-bun run desktop -- score.gabc   # open a score directly
-bun run desktop:build           # desktop/target/release/neumes
-bun run test:desktop
-```
-
-Unlike the website, it saves straight to the file, keeps an unsaved draft
-between sessions, and exports PDF without a print dialog. It also opens
-LilyPond scores (see below). On Linux, the Open and
-Save dialogs use the XDG desktop portal. Dropping files into the window works on
-macOS, Windows and X11, not Wayland.
-
-## LilyPond scores
-
-The desktop app and the CLI edit `.ly` files with the LilyPond you have
-installed (or the one named by `LILYPOND`). LilyPond engraves the score once
-when it opens, and its point-and-click links say where each note is in the
-file. After that, chords you type appear immediately: they are drawn over
-LilyPond's pages and never wait for LilyPond.
-
-A chord is saved as a text script on its note, `a4^\markup \bold "Am"`, and
-LilyPond places it when it prints. Existing `^"Am"` chords are picked up too.
-As with GABC, Neumes only adds or removes chord annotations; unchanged files
-save byte-for-byte identical. Export to PDF runs LilyPond on the saved text.
-
-Chords go on the melody: the first staff of the score and, where that staff has
-two parts (such as soprano and alto), the higher one. LilyPond names each
-notehead's voice while it engraves for the editor (`VOICE_SETTINGS` in
-`src/core/lilypond.ts`), without changing the score.
-
-Limits: a `<…>` chord takes one chord symbol, manual offsets (Shift+arrows)
-apply to GABC only, and a note used twice (through a variable or
-`\repeat unfold`) carries the same chord everywhere it appears.
-
-## Releases
-
-`bun run release 0.2.0` bumps the version, commits, tags, pushes and publishes
-a GitHub release (it needs a clean `main` and the `gh` CLI). Publishing starts
-the Release workflow, which builds the Linux desktop app and attaches
-`neumes-linux-x86_64.tar.gz` to the release. The archive holds `bin/` and
-`share/` (the `.desktop` file and MIME type from `desktop/linux/`, and
-`public/favicon.svg` as the icon), which `install.sh` copies into `~/.local`.
-
-## Develop locally
-
-Start the development server:
-
-```sh
-bun run dev
-```
-
-Open `http://localhost:5173` in Chrome, Chromium, or Edge.
-
-Run the tests and make a production build:
-
-```sh
-bun run test
-bun run build
-```
+`bun run release 1.2.3` bumps the version, tags it and publishes a GitHub
+release (it needs a clean `main` and the `gh` CLI); a workflow then attaches the
+Linux build that `install.sh` downloads. `bun run deploy` publishes the site to
+Cloudflare.
 
 ## License
+
 Neumes is [MIT-licensed](LICENSE).
