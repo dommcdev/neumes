@@ -178,7 +178,10 @@ export function renderScore(doc: ScoreDocument, e: Exsurge, measure: TextMeasure
         if (!target || found.has(target.id)) continue;
         found.add(target.id);
         const shorthand = /^[a-mA-M][sv]{2}/.test(target.gabc);
-        const hookX = shorthand ? notation.notes.at(-1).bounds.x : 0;
+        // Exsurge groups a run of inclinata, but Gregorio emits a separate
+        // glyph (and hence a separate TeX hook origin) for each diamond.
+        const hookX = shorthand ? notation.notes.at(-1).bounds.x
+          : /^[A-M]/.test(target.gabc) ? note.bounds.x : 0;
         positions.push({ note: target.id, index: target.index, group: target.group, staff,
           x: notation.bounds.x + note.bounds.x,
           noteWidth: note.bounds.width,
@@ -336,7 +339,7 @@ export function scoreSvg(doc: ScoreDocument, preview: Preview, placed: PlacedCho
 /** Letter pages with the browser's print margins, one SVG per page (units are
  * PDF points). Staves are never split, and the headings stay with the first.
  */
-export function scorePages(doc: ScoreDocument, preview: Preview, placed: PlacedChord[], measure?: TextMeasurer): string[] {
+export function scorePages(doc: ScoreDocument, preview: Preview, placed: PlacedChord[], measure?: TextMeasurer, fileName = ''): string[] {
   const { width, body, blocks } = scoreParts(doc, preview, placed, measure);
   const { pageWidth, pageHeight, marginX, marginTop, marginBottom } = ENGRAVING;
   const room = pageHeight - marginTop - marginBottom;
@@ -348,8 +351,10 @@ export function scorePages(doc: ScoreDocument, preview: Preview, placed: PlacedC
     else if (index > 1 && block.bottom - page.top > room) pages.push({ top: Math.max(block.top, page.bottom), bottom: block.bottom });
     else page.bottom = block.bottom;
   }
-  return pages.map(({ top, bottom }) => {
+  const stem = escapeXml(fileName.replace(/\.gabc$/i, ''));
+  return pages.map(({ top, bottom }, index) => {
     const height = Math.min(room, bottom - top + 8);
-    return `<svg class="Exsurge" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${pageWidth}pt" height="${pageHeight}pt" viewBox="0 0 ${pageWidth} ${pageHeight}" text-rendering="geometricPrecision"><rect width="100%" height="100%" fill="white"/><svg x="${marginX}" y="${marginTop}" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}" overflow="hidden">${body}</svg></svg>`;
+    const footer = `<text x="${marginX}" y="${pageHeight - 18}" font-family="${escapeXml(FONT)}" font-size="9">${stem} (${index + 1}-${pages.length})</text>`;
+    return `<svg class="Exsurge" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${pageWidth}pt" height="${pageHeight}pt" viewBox="0 0 ${pageWidth} ${pageHeight}" text-rendering="geometricPrecision"><rect width="100%" height="100%" fill="white"/><svg x="${marginX}" y="${marginTop}" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}" overflow="hidden">${body}</svg>${footer}</svg>`;
   });
 }

@@ -293,7 +293,15 @@ dialog p { font-size: 14px; line-height: 1.6; color: var(--muted); margin: 0 0 2
   .file-label { top: 20px; max-width: calc(100vw - 150px); }
 }
 /* Engraving units are bp; CSS print pixels are 1/96 inch. */
-@page { size: letter; margin: .4in .625in .65in; }
+@page {
+  size: letter;
+  margin: .4in .625in .65in;
+  @bottom-left {
+    content: var(--score-name) " (" counter(page) "-" counter(pages) ")";
+    font: 9pt 'TeX Gyre Pagella', serif;
+    color: black;
+  }
+}
 @media print {
   :root { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   body, #app, .workspace { height: auto; overflow: visible; background: white; }

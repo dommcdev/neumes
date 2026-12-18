@@ -3,7 +3,7 @@
  */
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { VOICE_SETTINGS } from './core/lilypond.ts';
 
 const LILYPOND = process.env.LILYPOND || 'lilypond';
@@ -27,20 +27,20 @@ async function pages(dir: string, stem: string): Promise<string[]> {
   return Promise.all(names.sort((a, b) => page(a) - page(b)).map(n => readFile(join(dir, n), 'utf8')));
 }
 
-async function scratch<T>(source: string, work: (dir: string, file: string) => Promise<T>): Promise<T> {
+async function scratch<T>(source: string, fileName: string, work: (dir: string, file: string) => Promise<T>): Promise<T> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'neumes-ly-')));
   try {
-    const file = join(dir, 'score.ly');
+    const file = join(dir, basename(fileName));
     await writeFile(file, source);
     return await work(dir, file);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
 /** Engraves `music`; `includeDir` is the score's folder, for its \include files. */
-export async function engrave(music: string, includeDir?: string, display = false): Promise<{ geometry: string[]; display: string[]; file: string }> {
+export async function engrave(music: string, includeDir?: string, display = false, fileName = 'score.ly'): Promise<{ geometry: string[]; display: string[]; file: string }> {
   const include = includeDir ? ['-I', includeDir] : [];
-  return scratch(music, async (dir, file) => {
-    const settings = join(dir, 'neumes-settings.ly');
+  return scratch(music, fileName, async (dir, file) => {
+    const settings = join(dir, 'neumes-settings.ily');
     await writeFile(settings, VOICE_SETTINGS);
     await Promise.all([
       run([...GEOMETRY_ARGS, `-dinclude-settings=${settings}`, ...include, '-o', 'geometry', file], dir),
@@ -51,9 +51,9 @@ export async function engrave(music: string, includeDir?: string, display = fals
 }
 
 /** The finished score as LilyPond prints it: PDF, or SVG pages. */
-export async function print(source: string, format: 'pdf' | 'svg', includeDir?: string): Promise<Uint8Array[]> {
+export async function print(source: string, format: 'pdf' | 'svg', includeDir?: string, fileName = 'score.ly'): Promise<Uint8Array[]> {
   const include = includeDir ? ['-I', includeDir] : [];
-  return scratch(source, async (dir, file) => {
+  return scratch(source, fileName, async (dir, file) => {
     await run([...(format === 'svg' ? DISPLAY_ARGS : ['-dno-point-and-click']), ...include, '-o', 'out', file], dir);
     const names = (await readdir(dir)).filter(n => n.startsWith('out') && n.endsWith(`.${format}`)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     if (!names.length) throw new Error('LilyPond produced no output.');

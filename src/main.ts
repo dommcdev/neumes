@@ -236,6 +236,7 @@ function refresh(): void {
   if (!editor) return;
   const ed = editor;
   document.title = `${unsaved() ? '• ' : ''}${filename} — Neumes`;
+  document.documentElement.style.setProperty('--score-name', `"${CSS.escape(filename.replace(/\.gabc$/i, ''))}"`);
   document.querySelector('.file-label')!.innerHTML = `${unsaved() ? '<span class="dirty" title="Unsaved changes"></span>' : ''}<span class="file-name">${escapeXml(filename)}</span>`;
   for (const staffEl of workspace.querySelectorAll<HTMLElement>('.staff')) {
     const index = Number(staffEl.dataset.staff);

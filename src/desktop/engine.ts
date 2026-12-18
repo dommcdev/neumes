@@ -222,11 +222,11 @@ const api = {
   },
 
   /** Letter pages for PDF export, one SVG per page. */
-  pages(): string[] {
+  pages(fileName: string): string[] {
     const ed = current();
     ed.finish();
     if (!(ed.doc instanceof ScoreDocument)) throw new Error('LilyPond scores are exported by LilyPond.');
-    return scorePages(ed.doc, ed.preview, ed.placed, measure);
+    return scorePages(ed.doc, ed.preview, ed.placed, measure, fileName);
   },
 
 };

@@ -12,6 +12,18 @@ const SOURCE = 'name: Test;\r\nsheet-heading: A feast;\r\nsheet-title: Introit;\
 const create = (source = SOURCE) => { const doc = new ScoreDocument(source); const measure = nativeMeasure(); const preview = renderScore(doc, exsurge, measure); return { doc, measure, preview }; };
 
 describe('lossless individual-note document', () => {
+  test('inclinata use individual Gregorio glyphs while a torculus shares one', () => {
+    const { doc, preview, measure } = create("name: Test;\n%%\n(c4) Ky(hjI'HG.)ri(hvGF'ED.)e(ghg) (::)");
+    doc.setChord('n5', 'Em');
+    doc.setChord('n10', 'Dm');
+    doc.setChord('n13', 'G');
+    layoutChords(doc, preview, measure);
+    const saved = doc.serialize();
+    expect(saved).toContain('G.[nv:\\C{Em}]');
+    expect(saved).toContain('D.[nv:\\C{Dm}]');
+    expect(saved).toContain('ghg[nv:\\CA{13.12}{0}{G}]');
+  });
+
   test('unchanged save is byte-for-byte identical, including CRLF and Unicode', () => {
     const doc = new ScoreDocument(SOURCE);
     expect(doc.serialize()).toBe(SOURCE);

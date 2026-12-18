@@ -155,14 +155,28 @@ impl Engine {
     pub fn lily_settings(&self) -> Result<String, String> {
         self.call("lilySettings", json!([]))
     }
-    pub fn open_lily(&self, source: &str, name: &str, engraved: &crate::lily::Engraved) -> Result<Opened, String> {
-        self.call("openLily", json!([source, name, engraved.geometry, engraved.file, engraved.display]))
+    pub fn open_lily(
+        &self,
+        source: &str,
+        name: &str,
+        engraved: &crate::lily::Engraved,
+    ) -> Result<Opened, String> {
+        self.call(
+            "openLily",
+            json!([
+                source,
+                name,
+                engraved.geometry,
+                engraved.file,
+                engraved.display
+            ]),
+        )
     }
     pub fn serialize(&self) -> Result<String, String> {
         self.call("serialize", json!([]))
     }
-    pub fn pages(&self) -> Result<Vec<String>, String> {
-        self.call("pages", json!([]))
+    pub fn pages(&self, name: &str) -> Result<Vec<String>, String> {
+        self.call("pages", json!([name]))
     }
 
     /// Runs a command with no result (`undo`, `finish`, …).
@@ -208,8 +222,8 @@ mod tests {
 
         engine.run("undo", json!([])).unwrap();
         assert_eq!(engine.serialize().unwrap(), SCORE);
-        let pages = engine.pages().unwrap();
-        assert!(!pages.is_empty());
+        let pages = engine.pages("in--dominus_dixit.gabc").unwrap();
+        assert!(pages[0].contains("in--dominus_dixit (1-"));
         let pdf = crate::raster::pdf(&pages).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
     }
@@ -224,11 +238,16 @@ mod tests {
         let engine = Engine::new().unwrap();
         let music = engine.lily_music(source).unwrap();
         assert!(!music.contains("Am"));
-        let engraved = crate::lily::engrave(&music, None, &engine.lily_settings().unwrap()).unwrap();
+        let engraved =
+            crate::lily::engrave(&music, None, &engine.lily_settings().unwrap(), "score.ly")
+                .unwrap();
         engine.open_lily(source, "test.ly", &engraved).unwrap();
         assert_eq!(engine.serialize().unwrap(), source);
         let view = engine.view().unwrap();
-        assert_eq!((view.kind.as_str(), view.staves.len(), view.dirty), ("ly", 1, false));
+        assert_eq!(
+            (view.kind.as_str(), view.staves.len(), view.dirty),
+            ("ly", 1, false)
+        );
         assert!(view.staves[0].chords.contains("Am"));
         assert!(engine.staff_svg(0).unwrap().contains("<svg"));
 
@@ -244,7 +263,9 @@ mod tests {
         assert_eq!(engine.lily_music(&saved).unwrap(), music);
         engine.run("saved", json!([saved])).unwrap();
         assert!(!engine.view().unwrap().dirty);
-        assert!(crate::lily::pdf(&saved, None).unwrap().starts_with(b"%PDF"));
+        assert!(crate::lily::pdf(&saved, None, "score.ly")
+            .unwrap()
+            .starts_with(b"%PDF"));
     }
 
     #[test]

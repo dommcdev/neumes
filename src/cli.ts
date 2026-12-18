@@ -98,7 +98,7 @@ async function lily(command: string, target: string, source: string, options: Re
   const originalVersion = version(source);
   if (options.expect && options.expect !== originalVersion) throw new Error('Stale score version. Inspect the current file before editing.');
   const music = lilyMusic(source);
-  const engraved = await engrave(music, dirname(target));
+  const engraved = await engrave(music, dirname(target), false, basename(target));
   const doc = new LilyDocument(source, readGeometry(engraved.geometry, engraved.file), basename(target));
   const changed = await edit(doc, command, options, originalVersion);
   if (command === 'inspect') {
@@ -109,7 +109,7 @@ async function lily(command: string, target: string, source: string, options: Re
     const output = options.output;
     if (typeof output !== 'string' || !/\.(pdf|svg)$/i.test(output)) throw new Error('--output must name a PDF or SVG file.');
     const format = output.toLowerCase().endsWith('.svg') ? 'svg' : 'pdf';
-    const files = await print(doc.serialize(), format, dirname(target));
+    const files = await print(doc.serialize(), format, dirname(target), basename(target));
     const names = files.length === 1 ? [output] : files.map((_, i) => output.replace(/(\.\w+)$/, `-${i + 1}$1`));
     await Promise.all(files.map((file, i) => writeFile(names[i], file)));
     console.log(JSON.stringify({ ok: true, output: names, pages: doc.geometry.pages.length })); return;

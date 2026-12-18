@@ -25,14 +25,14 @@ fn lilypond() -> String {
     std::env::var("LILYPOND").unwrap_or_else(|_| "lilypond".into())
 }
 
-/// A private folder holding `score.ly`, removed when dropped.
+/// Preserve the source basename for LilyPond footers in the private folder.
 struct Scratch {
     dir: PathBuf,
     file: PathBuf,
 }
 
 impl Scratch {
-    fn new(source: &str) -> Result<Scratch, String> {
+    fn new(source: &str, name: &str) -> Result<Scratch, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "neumes-ly-{}-{}",
@@ -42,7 +42,7 @@ impl Scratch {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let dir = dir.canonicalize().map_err(|e| e.to_string())?;
-        let file = dir.join("score.ly");
+        let file = dir.join(Path::new(name).file_name().ok_or("Invalid score name")?);
         std::fs::write(&file, source).map_err(|e| e.to_string())?;
         Ok(Scratch { dir, file })
     }
@@ -133,11 +133,16 @@ fn read_all(paths: Vec<PathBuf>) -> Result<Vec<String>, String> {
 
 /// Engraves `music` for the editor; `include` is the score's folder, for its `\include`s.
 /// `settings` (`VOICE_SETTINGS` in `src/core/lilypond.ts`) names each notehead's voice.
-pub fn engrave(music: &str, include: Option<&Path>, settings: &str) -> Result<Engraved, String> {
-    let scratch = Scratch::new(music)?;
+pub fn engrave(
+    music: &str,
+    include: Option<&Path>,
+    settings: &str,
+    name: &str,
+) -> Result<Engraved, String> {
+    let scratch = Scratch::new(music, name)?;
     let mut args: Vec<String> = GEOMETRY_ARGS.iter().map(|a| a.to_string()).collect();
     if !settings.is_empty() {
-        let path = scratch.dir.join("neumes-settings.ly");
+        let path = scratch.dir.join("neumes-settings.ily");
         std::fs::write(&path, settings).map_err(|e| e.to_string())?;
         args.push(format!("-dinclude-settings={}", path.to_string_lossy()));
     }
@@ -155,8 +160,8 @@ pub fn engrave(music: &str, include: Option<&Path>, settings: &str) -> Result<En
 }
 
 /// The finished score as LilyPond prints it.
-pub fn pdf(source: &str, include: Option<&Path>) -> Result<Vec<u8>, String> {
-    let scratch = Scratch::new(source)?;
+pub fn pdf(source: &str, include: Option<&Path>, name: &str) -> Result<Vec<u8>, String> {
+    let scratch = Scratch::new(source, name)?;
     finish(scratch.start(&["-dno-point-and-click"], "out", include)?)?;
     let first = scratch.outputs("out", "pdf")?.remove(0);
     std::fs::read(first).map_err(|e| e.to_string())
@@ -180,12 +185,14 @@ pub(crate) mod tests {
             eprintln!("skipped: LilyPond is not installed");
             return;
         }
-        let engraved = engrave("{ c'4 d' e' f' }", None, "").unwrap();
+        let engraved = engrave("{ c'4 d' e' f' }", None, "", "hy--test.ly").unwrap();
         assert_eq!(engraved.geometry.len(), 1);
         assert_eq!(engraved.display.len(), 1);
         assert!(engraved.geometry[0].contains(&format!("textedit://{}", engraved.file)));
-        assert!(pdf("{ c'4^\"Am\" }", None).unwrap().starts_with(b"%PDF"));
-        let error = engrave("{ c'4 ", None, "").err().unwrap();
+        assert!(pdf("{ c'4^\"Am\" }", None, "hy--test.ly")
+            .unwrap()
+            .starts_with(b"%PDF"));
+        let error = engrave("{ c'4 ", None, "", "hy--test.ly").err().unwrap();
         assert!(error.contains("LilyPond failed"), "{error}");
     }
 }

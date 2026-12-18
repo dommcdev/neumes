@@ -222,7 +222,7 @@ impl State {
         self.toast(tx, format!("Engraving {name} with LilyPond…"));
         let include = path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         let work = move || {
-            let engraved = lily::engrave(&music, include.as_deref().filter(|d| !d.as_os_str().is_empty()), &settings);
+            let engraved = lily::engrave(&music, include.as_deref().filter(|d| !d.as_os_str().is_empty()), &settings, &name);
             if let Some(app) = APP.get() {
                 app.update(move |s: &mut State, tx| {
                     if s.engraving != id { return; }
@@ -363,7 +363,7 @@ impl State {
     fn export_pdf(&mut self, tx: &mut Tx) {
         let Some(score) = &self.score else { return };
         if score.lily() { return self.export_lily(tx); }
-        let pages = match self.engine.pages() {
+        let pages = match self.engine.pages(&score.name) {
             Ok(pages) => pages,
             Err(e) => return self.toast(tx, format!("Could not export: {e}")),
         };
@@ -388,15 +388,16 @@ impl State {
             Err(e) => return self.toast(tx, format!("Could not export: {e}")),
         };
         let include = score.path.as_ref().and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf);
+        let source_name = score.name.clone();
         let name = format!("{}.pdf", score.name.strip_suffix(".ly").unwrap_or(&score.name));
         self.refresh(tx);
         let options = FileDialogOptions { title: "Export to PDF".into(), directory: self.last_dir(), file_name: Some(name), ..Default::default() }.filter("PDF", &["pdf"]);
         tx.save_file(options, move |s: &mut State, result, tx| match result {
             Ok(Some(path)) => {
                 s.toast(tx, "Printing with LilyPond…");
-                let (source, include) = (source.clone(), include.clone());
+                let (source, include, source_name) = (source.clone(), include.clone(), source_name.clone());
                 let work = move || {
-                    let written = lily::pdf(&source, include.as_deref())
+                    let written = lily::pdf(&source, include.as_deref(), &source_name)
                         .and_then(|pdf| write_atomic(&with_extension(path, "pdf"), &pdf).map_err(|e| e.to_string()));
                     if let Some(app) = APP.get() {
                         app.update(move |s: &mut State, tx| match written {
