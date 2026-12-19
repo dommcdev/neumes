@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use rune::{col, el, icon, row, spacer, text, text_input, Cursor, Cx, Drag, El, Family, Phase, ScrollSpec, TextStyle, Tx};
+use rune::{
+    col, el, icon, row, spacer, text, text_input, Cursor, Cx, Drag, El, Family, Phase, ScrollSpec,
+    TextStyle, Tx,
+};
 
 use crate::engine::BLEED;
 use crate::palette::{self, Palette};
@@ -37,11 +40,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .accepts_extensions(crate::EXTENSIONS)
         .on_drop_hover(|s: &mut State, over, _| s.drop_hover = over)
         .child(
-            col().key("main").w_full().h_full()
-                .child(el().key("stage").w_full().grow(1.0).min_h(0.0).child(match &s.score {
-                    Some(_) => workspace(s, &p, env.scale, dark),
-                    None => empty(s, &p, env.scale, dark),
-                }))
+            col()
+                .key("main")
+                .w_full()
+                .h_full()
+                .child(
+                    el().key("stage")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .child(match &s.score {
+                            Some(_) => workspace(s, &p, env.scale, dark),
+                            None => empty(s, &p, env.scale, dark),
+                        }),
+                )
                 .children(s.folder.as_ref().map(|folder| file_bar(s, &p, folder))),
         )
         .child(file_label(s, &p))
@@ -92,6 +104,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         ..
                     } => question(&p, title, text, choices),
                     Dialog::Shortcuts => shortcuts(s, &p),
+                    Dialog::Search => search(s, &p),
                 }),
         );
     }
@@ -138,7 +151,11 @@ fn empty(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
             row()
                 .mt(14.0)
                 .gap(4.0)
-                .child(text("Drag and drop one anywhere on this window, or").font(style(13.0, 400.0)).color(p.subtle))
+                .child(
+                    text("Drag and drop one anywhere on this window, or")
+                        .font(style(13.0, 400.0))
+                        .color(p.subtle),
+                )
                 .child(
                     text("open a folder")
                         .key("empty-open-folder")
@@ -152,14 +169,118 @@ fn empty(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
         )
 }
 
-/// The open folder's scores along the bottom of the window, one click to open each.
+fn search(s: &State, p: &Palette) -> El {
+    let lib = &s.library;
+    let mut panel = col()
+        .key("score-search")
+        .w_full()
+        .max_w(600.0)
+        .padding(10.0)
+        .radius(12.0)
+        .fill(p.surface)
+        .border(1.0, p.border)
+        .shadow(20.0, 80.0, p.shadow)
+        .role("dialog")
+        .label("Find score")
+        .modal(true, |s: &mut State| s.dialog = None)
+        .child(
+            el().w_full().padding(10.0).child(
+                text_input(&s.query, style(16.0, 400.0))
+                    .key("score-query")
+                    .single_line()
+                    .w_full()
+                    .color(p.text)
+                    .caret(p.accent, p.selected)
+                    .placeholder("Find a score by name or path…", p.subtle)
+                    .label("Find score")
+                    .on_edit(|s: &mut State| &mut s.query)
+                    .on_input_change(|s: &mut State, _| s.library.search(&s.query.text))
+                    .on_input_key(State::search_key),
+            ),
+        );
+    if lib.matches.is_empty() {
+        let msg = if lib.scanning() {
+            "Scanning folders…"
+        } else {
+            "No matching scores"
+        };
+        return panel.child(
+            text(msg)
+                .font(style(13.0, 400.0))
+                .color(p.muted)
+                .padding(10.0),
+        );
+    }
+    let start = lib
+        .cursor
+        .saturating_sub(3)
+        .min(lib.matches.len().saturating_sub(8));
+    for (i, path) in lib.matches.iter().enumerate().skip(start).take(8) {
+        let active = i == lib.cursor;
+        let dir = path.parent().unwrap().display().to_string();
+        panel = panel.child(
+            row()
+                .key(format!("match-{i}"))
+                .w_full()
+                .h(34.0)
+                .px(10.0)
+                .gap(12.0)
+                .items_center()
+                .radius(6.0)
+                .fill(if active { p.soft } else { p.surface })
+                .hover(p.soft)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(path.display().to_string())
+                .child(
+                    text(crate::file_name(path))
+                        .font(style(13.0, 500.0))
+                        .color(if active { p.accent } else { p.text })
+                        .truncate(),
+                )
+                .child(spacer())
+                .child(text(dir).font(style(12.0, 400.0)).color(p.muted).truncate())
+                .on_press_tx(move |s: &mut State, tx| s.choose_match(tx, i)),
+        );
+    }
+    panel.child(
+        text(format!("{} of {}", lib.cursor + 1, lib.matches.len()))
+            .font(style(12.0, 400.0))
+            .color(p.muted)
+            .px(10.0)
+            .pt(6.0),
+    )
+}
+
+/// A flat index of directories with scores, or the selected directory's files.
 fn file_bar(s: &State, p: &Palette, folder: &Path) -> El {
     let current = s.score.as_ref().and_then(|score| score.path.as_deref());
-    let mut files = row().key("folder-files").w_full().flex_wrap().gap(6.0).px(16.0).pb(12.0);
-    for path in &s.folder_files {
+    let lib = &s.library;
+    let at_root = lib.selected.as_os_str().is_empty();
+    let scores = lib
+        .groups
+        .get(&lib.selected)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut files = row()
+        .key("folder-files")
+        .w_full()
+        .flex_wrap()
+        .gap(6.0)
+        .px(16.0)
+        .pb(12.0);
+    if lib.groups.is_empty() {
+        let msg = if lib.scanning() {
+            "Scanning folders…"
+        } else {
+            "No .gabc or .ly scores found"
+        };
+        files = files.child(text(msg).font(style(12.0, 400.0)).color(p.muted));
+    }
+    for relative in scores {
+        let path = folder.join(relative);
         let on = current == Some(path.as_path());
-        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let path = path.clone();
+        let name = crate::file_name(&path);
         files = files.child(
             el().key(format!("folder-file-{name}"))
                 .max_w(320.0)
@@ -173,11 +294,52 @@ fn file_bar(s: &State, p: &Palette, folder: &Path) -> El {
                 .role("button")
                 .label(name.clone())
                 .checked(on)
-                .child(text(name).font(style(12.0, if on { 500.0 } else { 400.0 })).color(if on { p.accent } else { p.text }).truncate())
+                .child(
+                    text(name)
+                        .font(style(12.0, if on { 500.0 } else { 400.0 }))
+                        .color(if on { p.accent } else { p.text })
+                        .truncate(),
+                )
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_listed(tx, path.clone())),
         );
     }
-    let folder_name = folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().into_owned());
+    if at_root {
+        for dir in lib.groups.keys().filter(|dir| !dir.as_os_str().is_empty()) {
+            let name = dir.display().to_string();
+            let dir = dir.clone();
+            files = files.child(
+                row()
+                    .key(format!("dir-{name}"))
+                    .max_w(s.window_width - 40.0)
+                    .px(11.0)
+                    .py(6.0)
+                    .gap(6.0)
+                    .items_center()
+                    .radius(7.0)
+                    .border(1.0, p.border)
+                    .hover(p.soft)
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label(name.clone())
+                    .child(icon(&palette::OPEN, 14.0).color(p.muted))
+                    .child(text(name).font(style(12.0, 500.0)).color(p.text).truncate())
+                    .on_press_tx(move |s: &mut State, tx| s.select_group(tx, &dir)),
+            );
+        }
+    }
+    let folder_name = if at_root {
+        folder.file_name().map_or_else(
+            || folder.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    } else {
+        lib.selected.display().to_string()
+    };
+    let count = if at_root {
+        lib.groups.values().map(Vec::len).sum()
+    } else {
+        scores.len()
+    };
     col()
         .key("file-bar")
         .w_full()
@@ -190,10 +352,47 @@ fn file_bar(s: &State, p: &Palette, folder: &Path) -> El {
                 .px(16.0)
                 .py(8.0)
                 .items_center()
-                .child(icon(&palette::OPEN, 16.0).color(p.muted))
-                .child(text(folder_name).font(style(12.0, 500.0)).color(p.text).truncate())
-                .child(text(format!("{} scores", s.folder_files.len())).font(style(12.0, 400.0)).color(p.subtle))
+                .child(if at_root {
+                    icon(&palette::OPEN, 16.0).color(p.muted)
+                } else {
+                    text("← All")
+                        .key("folder-back")
+                        .font(style(12.0, 500.0))
+                        .color(p.accent)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("All folders")
+                        .on_press_tx(|s: &mut State, tx| s.select_group(tx, Path::new("")))
+                })
+                .child(
+                    text(folder_name)
+                        .font(style(12.0, 500.0))
+                        .color(p.text)
+                        .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "{count} {}",
+                        if count == 1 { "score" } else { "scores" }
+                    ))
+                    .font(style(12.0, 400.0))
+                    .color(p.subtle),
+                )
                 .child(spacer())
+                .child(
+                    text(if MAC { "Find  ⌘K" } else { "Find  Ctrl K" })
+                        .key("folder-search")
+                        .font(style(12.0, 500.0))
+                        .color(p.muted)
+                        .px(8.0)
+                        .py(4.0)
+                        .radius(6.0)
+                        .hover(p.soft)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Find score")
+                        .on_press_tx(|s: &mut State, tx| s.action(tx, "search")),
+                )
                 .child(
                     el().key("folder-change")
                         .px(8.0)
@@ -224,7 +423,9 @@ fn file_bar(s: &State, p: &Palette, folder: &Path) -> El {
                 .key("folder-scroll")
                 .w_full()
                 .max_h(124.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(files),
         )
 }
@@ -268,7 +469,11 @@ fn workspace(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
                 .fill(p.surface)
                 .border(1.0, p.paper_border)
                 .shadow(2.0, 14.0, p.shadow)
-                .child(image(staff.height, &s.images.chords(&s.engine, index, &staff.chords, raster, dark)));
+                .child(image(
+                    staff.height,
+                    &s.images
+                        .chords(&s.engine, index, &staff.chords, raster, dark),
+                ));
         }
         if let Some(sel) = view.selected.filter(|sel| sel.staff == index) {
             el = el.child(
@@ -395,15 +600,40 @@ fn el_rect(x: f32, y: f32, w: f32, h: f32, z: f32) -> El {
 /// The file name in a pill centred over the paper, level with the menu button.
 fn file_label(s: &State, p: &Palette) -> El {
     let narrow = s.window_width < 650.0;
-    let mut label = row().key("file-label").absolute(0.0, if narrow { 20.0 } else { 26.0 }).w_full().justify_center();
+    let mut label = row()
+        .key("file-label")
+        .absolute(0.0, if narrow { 20.0 } else { 26.0 })
+        .w_full()
+        .justify_center();
     if let Some(score) = &s.score {
-        let mut pill = row().h(34.0).px(15.0).gap(8.0).items_center().min_w(0.0)
+        let mut pill = row()
+            .h(34.0)
+            .px(15.0)
+            .gap(8.0)
+            .items_center()
+            .min_w(0.0)
             .max_w((s.window_width - if narrow { 150.0 } else { 180.0 }).max(80.0))
-            .radius(17.0).fill(p.surface).border(1.0, p.border).shadow(2.0, 8.0, p.shadow.alpha(0.05));
+            .radius(17.0)
+            .fill(p.surface)
+            .border(1.0, p.border)
+            .shadow(2.0, 8.0, p.shadow.alpha(0.05));
         if s.unsaved() {
-            pill = pill.child(el().key("dirty").size(7.0, 7.0).radius(3.5).fill(p.accent).label("Unsaved changes"));
+            pill = pill.child(
+                el().key("dirty")
+                    .size(7.0, 7.0)
+                    .radius(3.5)
+                    .fill(p.accent)
+                    .label("Unsaved changes"),
+            );
         }
-        label = label.child(pill.child(text(score.name.clone()).font(style(13.0, 400.0)).color(p.muted).truncate()));
+        label = label.child(
+            pill.child(
+                text(score.name.clone())
+                    .font(style(13.0, 400.0))
+                    .color(p.muted)
+                    .truncate(),
+            ),
+        );
     }
     label
 }
@@ -795,6 +1025,7 @@ fn shortcuts(s: &State, p: &Palette) -> El {
         vec![
             row_("Open file", &[&["Ctrl", "O"]]),
             row_("Open folder", &[&["Ctrl", "Shift", "O"]]),
+            row_("Find score", &[&["Ctrl", "K"]]),
             row_("Save file", &[&["Ctrl", "S"]]),
             row_("Save as", &[&["Ctrl", "Shift", "S"]]),
             row_("Undo", &[&["Ctrl", "Z"]]),

@@ -47,8 +47,10 @@ Run `bun install` in it, then `bun run cli --help`.
 - **Notes after the score.** A field below the score holds a capo, the verses
   to sing, or other notes, and prints after the music.
 - **Print to PDF.** Export the score with its chords as a PDF.
-- **Work through a folder.** The desktop app can open a folder and list its
-  scores, so you can move between the chants of a Mass.
+- **Work through a folder.** The desktop app lists its scores and every nested
+  folder that directly contains `.gabc` or `.ly` files. Press **Cmd+K** (Mac)
+  or **Ctrl+K** to fuzzy-find scores by name or relative path. Use ↑/↓ and
+  Enter to open a match, or Esc to dismiss.
 - **Never loses work.** Unsaved changes are kept as a draft until you save,
   and Neumes asks before saving over a file that another program changed.
 - **Command line.** `bun run cli` lists a score's notes and adds or removes

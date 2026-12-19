@@ -23,6 +23,7 @@ krilla-svg = "0.8"
 rustybuzz = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+nucleo-matcher = "0.3"
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "428e23be6fcefa4e19faad28d9fc2f4313e7851c" }
@@ -33,3 +34,6 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "428e23be
 [profile.release]
 lto = "thin"
 strip = true
+
+[dev-dependencies]
+tempfile = "3"

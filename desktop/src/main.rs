@@ -5,6 +5,7 @@
 mod engine;
 mod fonts;
 mod images;
+mod library;
 mod lily;
 mod palette;
 mod raster;
@@ -82,6 +83,7 @@ pub enum Purpose {
 pub enum Dialog {
     Question { title: String, text: String, choices: Vec<(&'static str, &'static str, Style)>, purpose: Purpose },
     Shortcuts,
+    Search,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,7 +128,8 @@ pub struct State {
     engraving: u64,
     /// The open folder and its scores, listed in the file bar.
     pub folder: Option<PathBuf>,
-    pub folder_files: Vec<PathBuf>,
+    pub library: library::Library,
+    pub query: TextEdit,
 }
 
 impl State {
@@ -134,15 +137,14 @@ impl State {
         let engine = Engine::new().unwrap_or_else(|e| panic!("could not start the score engine: {e}"));
         // Headless runs (snapshots, scripts) never touch the real theme or draft.
         let headless = std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--script" | "--tree" | "--frames" | "--video" | "--strip"));
-        let prefs = if headless { Prefs::memory() } else { Prefs::open("net.dommcdev.neumes") };
+        let prefs = if headless || cfg!(test) { Prefs::memory() } else { Prefs::open("net.dommcdev.neumes") };
         let theme = prefs.get("theme").unwrap_or(Theme::System);
         let mut s = State {
             engine, score: None, zoom: 1.5, raster_zoom: 1.5, zoom_due: None, theme, menu_open: false,
             dialog: None, toast: None, toast_due: 0.0, drop_hover: false, window_width: 1100.0, drag: None,
             prefs, draft_due: None, images: images::Images::default(), notes: TextEdit::new(""), engraving: 0,
-            folder: None, folder_files: Vec::new(),
+            folder: None, library: Default::default(), query: TextEdit::new(""),
         };
-        if let Some(folder) = s.prefs.get::<PathBuf>(FOLDER).filter(|f| f.is_dir()) { s.set_folder(folder); }
         if s.prefs.contains(DRAFT) {
             s.dialog = Some(question("Recover unsaved chords?",
                 "A local draft from your previous session is available. Recover it, then use Save as to write it to a file.",
@@ -284,8 +286,7 @@ impl State {
                 tx.open_folder(options, |s: &mut State, result, tx| match result {
                     Ok(Some(folder)) => {
                         s.remember_dir(Some(&folder));
-                        s.set_folder(folder);
-                        if s.folder_files.is_empty() { s.toast(tx, "No .gabc or .ly files in that folder."); }
+                        s.set_folder(tx, folder);
                     }
                     Ok(None) => {}
                     Err(e) => s.toast(tx, e.to_string()),
@@ -348,7 +349,9 @@ impl State {
             return self.toast(tx, format!("Could not save: {e}"));
         }
         self.remember_dir(path.parent());
-        if self.folder.as_deref() == path.parent() { self.list_folder(); }
+        if let Some(root) = &self.folder && let Ok(relative) = path.strip_prefix(root) {
+            self.library.saved(relative);
+        }
         if let Some(score) = self.score.as_mut() {
             score.name = file_name(&path);
             score.path = Some(path);
@@ -420,6 +423,13 @@ impl State {
             // Picking a folder replaces nothing, so it never asks about unsaved changes.
             "open-folder" => self.proceed(tx, Then::OpenFolder),
             "close-folder" => self.close_folder(),
+            "search" if self.folder.is_some() => {
+                self.query = TextEdit::new("");
+                self.library.search("");
+                self.dialog = Some(Dialog::Search);
+                tx.focus("score-query", false);
+            }
+            "search" => self.proceed(tx, Then::OpenFolder),
             "save" => self.save(tx, false, None),
             "save-as" => self.save(tx, true, None),
             "export-pdf" => self.export_pdf(tx),
@@ -450,28 +460,16 @@ impl State {
         }
     }
 
-    fn set_folder(&mut self, folder: PathBuf) {
+    fn set_folder(&mut self, tx: &mut Tx, folder: PathBuf) {
         if self.prefs.get::<PathBuf>(FOLDER).as_ref() != Some(&folder) {
             if let Err(e) = self.prefs.set(FOLDER, &folder) { eprintln!("neumes: {e}"); }
         }
-        self.folder = Some(folder);
-        self.list_folder();
-    }
-
-    /// Reads the open folder's scores, sorted by name.
-    fn list_folder(&mut self) {
-        let Some(folder) = &self.folder else { return };
-        let mut files: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten()
-            .map(|entry| entry.path())
-            .filter(|path| is_score(path) && path.is_file())
-            .collect();
-        files.sort_by_cached_key(|path| natural_key(&file_name(path)));
-        self.folder_files = files;
+        self.scan_folder(tx, folder);
     }
 
     fn close_folder(&mut self) {
         self.folder = None;
-        self.folder_files.clear();
+        self.library = Default::default();
         if let Err(e) = self.prefs.remove(FOLDER) { eprintln!("neumes: {e}"); }
     }
 
@@ -654,7 +652,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if key == "Escape" {
             match dialog {
                 Dialog::Question { .. } => s.answer(tx, "cancel"),
-                Dialog::Shortcuts => s.dialog = None,
+                Dialog::Shortcuts | Dialog::Search => s.dialog = None,
             }
             return true;
         }
@@ -667,6 +665,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if ctrl {
         let action = match key.to_lowercase().as_str() {
             "o" => Some(if shift { "open-folder" } else { "open" }),
+            "k" => Some("search"),
             "s" => Some(if shift { "save-as" } else { "save" }),
             "+" | "=" => Some("zoom-in"),
             "-" | "_" => Some("zoom-out"),
@@ -760,9 +759,12 @@ fn main() {
     let path = std::env::args_os().skip(1).map(PathBuf::from).find(|p| is_score(p));
     let app = rune::App::new(spec).on_close(|s: &mut State, _| s.write_draft());
     let _ = APP.set(app.handle());
-    if let Some(path) = path {
-        app.handle().update(move |s: &mut State, tx| s.load_path(tx, path));
-    }
+    app.handle().update(move |s: &mut State, tx| {
+        if let Some(folder) = s.prefs.get::<PathBuf>(FOLDER).filter(|f| f.is_dir()) {
+            s.scan_folder(tx, folder);
+        }
+        if let Some(path) = path { s.load_path(tx, path); }
+    });
     app.run();
 }
 
