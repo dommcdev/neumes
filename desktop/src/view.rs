@@ -169,9 +169,12 @@ fn empty(s: &State, p: &Palette, scale: f32, dark: bool) -> El {
         )
 }
 
+/// Results visible at once in the score search.
+const ROWS: usize = 8;
+
 fn search(s: &State, p: &Palette) -> El {
     let lib = &s.library;
-    let mut panel = col()
+    let panel = col()
         .key("score-search")
         .w_full()
         .max_w(600.0)
@@ -198,6 +201,11 @@ fn search(s: &State, p: &Palette) -> El {
                     .on_input_key(State::search_key),
             ),
         );
+    // Always tall enough for every row, so filtering never resizes the panel.
+    let mut results = col()
+        .key("score-results")
+        .w_full()
+        .h(ROWS as f32 * 34.0 + 24.0);
     if lib.matches.is_empty() {
         let msg = if lib.scanning() {
             "Scanning folders…"
@@ -205,20 +213,22 @@ fn search(s: &State, p: &Palette) -> El {
             "No matching scores"
         };
         return panel.child(
-            text(msg)
-                .font(style(13.0, 400.0))
-                .color(p.muted)
-                .padding(10.0),
+            results.child(
+                text(msg)
+                    .font(style(13.0, 400.0))
+                    .color(p.muted)
+                    .padding(10.0),
+            ),
         );
     }
     let start = lib
         .cursor
         .saturating_sub(3)
-        .min(lib.matches.len().saturating_sub(8));
-    for (i, path) in lib.matches.iter().enumerate().skip(start).take(8) {
+        .min(lib.matches.len().saturating_sub(ROWS));
+    for (i, path) in lib.matches.iter().enumerate().skip(start).take(ROWS) {
         let active = i == lib.cursor;
         let dir = path.parent().unwrap().display().to_string();
-        panel = panel.child(
+        results = results.child(
             row()
                 .key(format!("match-{i}"))
                 .w_full()
@@ -243,13 +253,14 @@ fn search(s: &State, p: &Palette) -> El {
                 .on_press_tx(move |s: &mut State, tx| s.choose_match(tx, i)),
         );
     }
-    panel.child(
+    results = results.child(
         text(format!("{} of {}", lib.cursor + 1, lib.matches.len()))
             .font(style(12.0, 400.0))
             .color(p.muted)
             .px(10.0)
             .pt(6.0),
-    )
+    );
+    panel.child(results)
 }
 
 /// A flat index of directories with scores, or the selected directory's files.

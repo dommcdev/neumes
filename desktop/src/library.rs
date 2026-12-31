@@ -1,9 +1,11 @@
 //! Paths in the library are relative to the folder picked by the user.
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nucleo_matcher::{
+    chars::normalize,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
     Config, Matcher, Utf32Str,
 };
@@ -72,28 +74,76 @@ impl Library {
     }
 
     pub fn search(&mut self, query: &str) {
-        let pattern = Pattern::new(
-            query,
-            CaseMatching::Ignore,
-            Normalization::Smart,
-            AtomKind::Fuzzy,
-        );
-        let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
-        let mut buf = Vec::new();
-        let mut hits: Vec<_> = self
-            .groups
-            .values()
-            .flatten()
-            .filter_map(|path| {
-                let name = path.to_string_lossy();
-                let score = pattern.score(Utf32Str::new(&name, &mut buf), &mut matcher)?;
-                Some((std::cmp::Reverse(score), path))
-            })
+        let query = words(query);
+        let paths = || self.groups.values().flatten();
+        let mut hits: Vec<_> = paths()
+            .filter_map(|path| Some((literal_rank(&query, path)?, path)))
             .collect();
+        // Scattered letters match nearly any path, so only fall back to them.
+        if hits.is_empty() {
+            let pattern = Pattern::new(
+                &query,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+                AtomKind::Fuzzy,
+            );
+            let mut matcher = Matcher::new(Config::DEFAULT);
+            let mut buf = Vec::new();
+            hits = paths()
+                .filter_map(|path| {
+                    let text = words(&path.to_string_lossy());
+                    let score = pattern.score(Utf32Str::new(&text, &mut buf), &mut matcher)?;
+                    Some(((0, Reverse(score as usize), text.len()), path))
+                })
+                .collect();
+        }
         hits.sort_by_key(|hit| hit.0);
         self.matches = hits.into_iter().map(|(_, path)| path.clone()).collect();
         self.cursor = 0;
     }
+}
+
+/// Lowercase, unaccented words separated by single spaces.
+fn words(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(normalize)
+        .flat_map(char::to_lowercase)
+        .collect();
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Ranks a path containing every query word, best first: the phrase starting
+/// the name, the phrase later in the name, words starting words of the name,
+/// then of the path, then anywhere. Ties prefer more words in the name, then
+/// shorter names.
+fn literal_rank(query: &str, path: &Path) -> Option<(u8, Reverse<usize>, usize)> {
+    if query.is_empty() {
+        return Some((0, Reverse(0), 0));
+    }
+    // The leading space lets " word" match only at the start of a word.
+    let name = format!(" {}", words(&file_name(path)));
+    let full = format!(" {}", words(&path.to_string_lossy()));
+    let starts = |text: &str, word: &str| text.contains(&format!(" {word}"));
+    let total = query.split(' ').count();
+    let in_name = query.split(' ').filter(|w| starts(&name, w)).count();
+    let tier = if name[1..].starts_with(query) {
+        0
+    } else if starts(&name, query) {
+        1
+    } else if in_name == total {
+        2
+    } else if query.split(' ').all(|w| starts(&full, w)) {
+        3
+    } else if query.split(' ').all(|w| full.contains(w)) {
+        4
+    } else {
+        return None;
+    };
+    Some((tier, Reverse(in_name), name.len()))
 }
 
 impl State {
@@ -169,6 +219,33 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn search_ranks_names_before_scattered_letters() {
+        let mut lib = Library::default();
+        for path in [
+            "chant/scores/holy-family/of--tulerunt_jesum.gabc",
+            "chant/scores/holy-family/al--vere_tu_es.gabc",
+            "hymns/scores/o_holy_night.ly",
+            "hymns/scores/o_holy_name.ly",
+            "hymns/scores/o_salutaris_hostia.ly",
+        ] {
+            lib.saved(Path::new(path));
+        }
+        let mut find = |query: &str| {
+            lib.search(query);
+            lib.matches.iter().map(|p| file_name(p)).collect::<Vec<_>>()
+        };
+        let holy = find("o holy");
+        assert_eq!(holy[..2], ["o_holy_name.ly", "o_holy_night.ly"]);
+        assert!(!holy.contains(&"o_salutaris_hostia.ly".into()));
+        assert_eq!(find("night holy"), ["o_holy_night.ly"]);
+        assert_eq!(find("Ó_Holy ni"), ["o_holy_night.ly"]);
+        assert_eq!(find("family vere"), ["al--vere_tu_es.gabc"]);
+        assert_eq!(find("slutrs")[0], "o_salutaris_hostia.ly");
+        assert_eq!(find("").len(), 5);
+        assert!(find("zzz").is_empty());
+    }
+
+    #[test]
     fn browse_and_find_nested_scores() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -215,7 +292,20 @@ mod tests {
         );
         press(Key::Text("krl".into()), Mods::default());
         press(Key::Down, Mods::default());
-        press(Key::Enter, Mods::default());
+        // The dialog is centered, so its input moves if the panel resizes.
+        let input = rt.find("score-query");
+        assert!(input.is_some());
+        for query in ["", "zzz", "krl"] {
+            rt.state.library.search(query);
+            rt.frame(0.016);
+            assert_eq!(rt.find("score-query"), input);
+        }
+        rt.state.library.cursor = 1;
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
         assert_eq!(rt.state.query.text, "krl");
         assert_eq!(rt.state.library.matches.len(), 2);
         assert_eq!(
